@@ -16,6 +16,7 @@
 mod highlight;
 mod procs;
 mod recent;
+mod rename;
 
 use std::collections::{BTreeSet, HashMap};
 use std::env;
@@ -114,13 +115,14 @@ pub fn codex_threads(cwd: Option<&str>) -> Result<Vec<Thread>, String> {
         if !INTERACTIVE_SOURCES.contains(&source.as_str()) || want.as_ref().is_some_and(|w| norm(&thread_cwd) != *w) {
             continue;
         }
-        let title = [&name, &title, &first_msg]
+        let Some(title) = [&name, &title, &first_msg]
             .into_iter()
             .map(|s| first_line(s))
             .find(|s| !s.is_empty())
-            .unwrap_or("(untitled)")
-            .to_string();
-        out.push(Thread { id, cwd: thread_cwd, title, updated_ms });
+        else {
+            continue; // Codex can persist a shell of a thread before the first message.
+        };
+        out.push(Thread { id, cwd: thread_cwd, title: title.to_string(), updated_ms });
     }
     Ok(out)
 }
@@ -210,10 +212,14 @@ fn main() -> ExitCode {
     let result = match args.as_slice() {
         [cmd, cwd] if cmd == "codex" => codex(cwd),
         [cmd, n] if cmd == "recent" => recent::recent(n.parse().unwrap_or(50)),
+        [cmd, kind, id, cwd, title, codex] if cmd == "rename" => rename::rename(kind, id, cwd, title, codex),
+        [cmd, kind, id, cwd, title, codex] if cmd == "rename-encoded" => {
+            rename::decode_title(title).and_then(|title| rename::rename(kind, id, cwd, &title, codex))
+        }
         [cmd, pids @ ..] if cmd == "running" => running(&pids.iter().filter_map(|p| p.parse().ok()).collect::<Vec<_>>()),
         [cmd, cwd, old, new] if cmd == "size" => highlight::size(cwd, old, new),
         [cmd, cwd, path, old, new] if cmd == "highlight" => highlight::highlight(cwd, path, old, new),
-        _ => Err("usage: zjsb-helper codex <cwd> | recent <n> | running <pid>... | size <cwd> <old> <new> | highlight <cwd> <path> <old> <new>".into()),
+        _ => Err("usage: zjsb-helper codex <cwd> | recent <n> | rename <kind> <id> <cwd> <title> <codex-executable> | running <pid>... | size <cwd> <old> <new> | highlight <cwd> <path> <old> <new>".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

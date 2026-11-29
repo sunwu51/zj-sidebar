@@ -9,7 +9,7 @@
   - 上半：目录名、分支（领先/落后）、改动文件及 `+新增 -删除` 行数；在文件上按 `Enter` 会在浮层里打开**左右对比的 diff**——带语法高亮，显示整个文件，没有改动的部分折叠起来（可一次展开 50 行或全部展开），能在文件内搜索，也能用鼠标选中文字（自动复制到剪贴板）；
   - **提交**（按 `c`，或点改动行右侧的 `commit ▸`）：仿 IDEA 的提交对话框，改动文件带复选框（默认全选），可选「修改上一次提交（amend，自动填入上次的提交信息）」和「提交后 push」，提交信息可多行（`Alt+Enter` 换行）；只提交勾选的文件，新增和删除的文件也包括在内；
   - 点击分支（或按 `b`）弹出**仿 IntelliJ IDEA 的分支面板**：输入即可过滤本地/远程分支（打开时会在后台自动 fetch）；每个分支可以：checkout（远程分支会创建同名本地跟踪分支）、基于它新建分支、checkout 并 rebase、把当前分支 rebase 到它 / 把它 merge 进当前分支、push、重命名、删除；另有更新项目（pull）、push、fetch、stash/unstash，以及继续/中止正在进行的 merge、rebase；
-  - 下半：该目录下的 **Claude Code 与 Codex 历史会话**（最近的在前），`↑/↓` + `Enter`（或点击）恢复：
+  - 下半：该目录下的 **Claude Code 与 Codex 历史会话**（最近的在前），按 `Enter` 或点击会话打开操作菜单。**Rename** 可原地修改会话名称。选 **Attach** 时：
     - 已在某个 pane 里运行（标记 `●`）→ 直接跳过去；
     - 当前 shell 空闲 → 在当前窗口输入 `claude --resume <id>` / `codex resume <id>`；
     - 否则 → 在同目录新开一个 tab。
@@ -85,7 +85,7 @@ bind "Alt Shift g" { MessagePlugin "file:~/.config/zellij/plugins/zj-sidebar.was
 bind "Alt k" { MessagePlugin "file:~/.config/zellij/plugins/zj-sidebar.wasm" { name "recent_sessions"; }; }
 ```
 
-`toggle_panel` 打开/关闭面板；`focus_panel` 把键盘焦点从 shell 移到面板（面板没开就先打开），再按一次回到 shell，面板保持打开；`git_log` 直接为当前 shell 所在仓库打开 Git Log 窗口。 `recent_sessions` 打开一个浮动窗口，按时间列出**所有目录**最近的 Claude Code / Codex 会话（`CX 目录名 会话名`；`Enter`/点击：已在某个 pane 运行就跳过去，否则在新 tab 里于其目录恢复；`/` 过滤）。
+`toggle_panel` 打开/关闭面板；`focus_panel` 把键盘焦点从 shell 移到面板（面板没开就先打开），再按一次回到 shell，面板保持打开；`git_log` 直接为当前 shell 所在仓库打开 Git Log 窗口。 `recent_sessions` 打开一个浮动窗口，按时间列出**所有目录**最近的 Claude Code / Codex 会话（`CX 目录名 会话名`；按 `Enter` 或点击打开菜单，**Attach** 跳到已有窗格或在新标签页恢复，**Rename** 修改会话名称；`/` 过滤）。
 
 macOS 上 `Alt` 需要终端开启 “Option 当 Alt/Meta”（kitty：`macos_option_as_alt yes`；iTerm2：Profiles → Keys → Left Option = Esc+；Terminal.app：Use Option as Meta key；Alacritty：`option_as_alt = "Both"`）。
 
@@ -94,7 +94,7 @@ macOS 上 `Alt` 需要终端开启 “Option 当 Alt/Meta”（kitty：`macos_op
 | | |
 |---|---|
 | 左侧栏 | 点分组标题折叠；点一行切换；`+ new tab` 在当前目录新开；滚轮滚动 |
-| 面板 | 文件和会话是两个独立的列表，各有自己的光标、滚动和计数（文件摘要旁是 `3/18`，SESSIONS 旁是 `5/50`）：`j`/`k`/`↑`/`↓` 只在当前列表内移动，到头就停，`Tab` 切换列表，`Enter` 或再点选中行打开（文件 → diff 浮层，会话 → 恢复），`g`/`G` 第一个/最后一个，`r` 刷新，`c` 提交，`b` 分支面板，`l` Git Log 窗口，`f` fetch，`q`/`Esc` 关闭；在 shell 里按 `Alt+g` 跳进面板、再按一次跳回（见上面的快捷键） |
+| 面板 | 文件和会话是两个独立的列表，各有自己的光标、滚动和计数（文件摘要旁是 `3/18`，SESSIONS 旁是 `5/50`）：`j`/`k`/`↑`/`↓` 只在当前列表内移动，到头就停，`Tab` 切换列表，`Enter` 或再点选中行打开（文件 → diff 浮层，会话 → Attach 或 Rename），`g`/`G` 第一个/最后一个，`r` 刷新，`c` 提交，`b` 分支面板，`l` Git Log 窗口，`f` fetch，`q`/`Esc` 关闭；在 shell 里按 `Alt+g` 跳进面板、再按一次跳回（见上面的快捷键） |
 | 提交对话框 | 直接输入提交信息（`Alt+Enter` 或行尾 `\` 再按 `Enter` 换行，`Enter` 提交），`Tab` 切到文件/选项列表：`↑`/`↓` 移动，`Space`（或点击）勾选文件 / amend / push，`a` 全选/全不选；`Ctrl+U` 一键清空提交信息；`Esc` 关闭并保留草稿；git 拒绝时（如 hook 失败）对话框保持打开并显示错误 |
 | 分支面板 | 直接输入过滤，`↑`/`↓` 移动，`Enter`/`→`（或点击）打开该分支的操作菜单（每项有字母快捷键，如 `c` = checkout），`Backspace` 删除过滤字符，`Esc` 清空过滤/关闭；在右侧面板里它占据面板主体区域 |
 | Git Log 窗口 | `j`/`k` 移动，`Enter`/`m` = 该提交的操作菜单（第一项 `f` 显示改动文件），`l`/`Tab`/`→` 进入文件列表，在文件上 `Enter` = diff，`m` = 文件操作，`h`/`←` 返回；`c` 提交，`b` 分支面板，`/` 搜索（语法 `branch:master & author:frank & file:Foo.java & msg:'内容' & hash:ab12`，各条件同时满足；`file:` 匹配任意目录下的同名文件，`branch:` 可填分支/标签/范围；直接输入纯文本 = `msg:`；`Enter` 应用，`Esc` 清除），`a` 切换全部分支/当前分支，`y` 复制 hash/路径，`f` fetch，`r` 刷新，`q`/`Esc` 逐级返回（过滤 → 文件历史 → 分支范围）直到关闭；双击提交进入其文件列表 |

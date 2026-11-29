@@ -64,6 +64,8 @@ pub struct Menu<A> {
     pub anchor: (usize, usize),
     /// ignore the anchor: centered on the screen (dialogs)
     pub centered: bool,
+    /// Place next to a list row, below it when there is room.
+    row_anchor: bool,
     /// where the last render put it: x, y, w, h
     placed: (usize, usize, usize, usize),
     /// rows the message takes in the box
@@ -80,12 +82,18 @@ impl<A: Clone> Menu<A> {
             sel,
             anchor: (0, 0),
             centered: false,
+            row_anchor: false,
             placed: (0, 0, 0, 0),
             msg_rows: 0,
         }
     }
     pub fn at(mut self, x: usize, y: usize) -> Self {
         self.anchor = (x, y);
+        self
+    }
+    pub fn below_row(mut self, row: usize) -> Self {
+        self.anchor = (0, row);
+        self.row_anchor = true;
         self
     }
     /// Where the box is on screen (after a render): its top-left corner.
@@ -209,7 +217,13 @@ impl<A: Clone> Menu<A> {
         let h = boxed.len().min(rows);
         let (ax, ay) = if self.centered { (cols.saturating_sub(w) / 2, rows.saturating_sub(h) / 3) } else { self.anchor };
         let x = ax.min(cols.saturating_sub(w));
-        let y = if ay + h <= rows { ay } else { rows.saturating_sub(h) };
+        let y = if self.row_anchor {
+            if ay + 1 + h <= rows { ay + 1 } else { ay.saturating_sub(h) }
+        } else if ay + h <= rows {
+            ay
+        } else {
+            rows.saturating_sub(h)
+        };
         self.placed = (x, y, w, h);
         ui::overlay(lines, x, y, &boxed[..h]);
     }
@@ -240,6 +254,19 @@ impl<A> Prompt<A> {
 
     fn byte(&self, ci: usize) -> usize {
         self.text.char_indices().nth(ci).map(|(b, _)| b).unwrap_or(self.text.len())
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        let text: String = text.chars()
+            .filter_map(|c| match c {
+                '\r' | '\n' | '\t' => Some(' '),
+                c if c.is_control() => None,
+                c => Some(c),
+            })
+            .collect();
+        self.text.insert_str(self.byte(self.cursor), &text);
+        self.cursor += text.chars().count();
+        self.error = None;
     }
 
     pub fn key(&mut self, key: &KeyWithModifier) -> PromptOutcome {

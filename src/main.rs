@@ -38,6 +38,7 @@ mod highlight;
 mod panel;
 mod recent;
 mod sessions;
+mod session_menu;
 mod tabs;
 mod ui;
 mod widgets;
@@ -223,7 +224,11 @@ impl State {
     }
 }
 
-register_plugin!(State);
+mod plugin_entry;
+
+fn main() {
+    std::panic::set_hook(Box::new(report_panic));
+}
 
 impl ZellijPlugin for State {
     fn load(&mut self, configuration: BTreeMap<String, String>) {
@@ -265,6 +270,7 @@ impl ZellijPlugin for State {
         if self.mode == Mode::Panel {
             events.extend([
                 EventType::Key,
+                EventType::PastedText,
                 EventType::RunCommandResult,
                 EventType::HostFolderChanged,
                 EventType::FailedToChangeHostFolder,
@@ -288,6 +294,7 @@ impl ZellijPlugin for State {
                 EventType::TabUpdate,
                 EventType::PaneUpdate,
                 EventType::Key,
+                EventType::PastedText,
                 EventType::Mouse,
                 EventType::RunCommandResult,
             ];

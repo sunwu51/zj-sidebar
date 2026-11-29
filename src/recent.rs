@@ -1,6 +1,5 @@
 //! Floating "recent sessions" window (`mode "recent"`): the newest Claude Code and Codex
-//! sessions of any directory, newest first, as `CX dir title`. Enter (or a click) jumps to the
-//! pane that already runs the session, else resumes it in a new tab in its own directory.
+//! sessions of any directory, newest first, as `CX dir title`. Enter or click for session actions.
 //! The list comes from `zjsb-helper recent` (see the helper's `recent.rs`).
 
 use std::collections::{BTreeMap, HashMap};
@@ -9,7 +8,8 @@ use std::path::PathBuf;
 use serde_json::Value;
 use zellij_tile::prelude::*;
 
-use crate::sessions::now_secs;
+use crate::session_menu::{Response, SessionMenu};
+use crate::sessions::{Kind, now_secs};
 use crate::ui::{self, Line, BOLD, CYAN, DIM, GREEN, RED, REVERSE, YELLOW};
 use crate::widgets::plain;
 use crate::Shared;
@@ -37,6 +37,7 @@ impl Entry {
 
 #[derive(Default)]
 pub struct RecentWin {
+    session_menu: SessionMenu,
     helper: String,
     entries: Vec<Entry>,
     /// indexes into `entries` that pass the filter
@@ -95,7 +96,7 @@ impl RecentWin {
     }
 
     fn selected(&self) -> Option<&Entry> {
-        self.shown.get(self.sel).map(|&i| &self.entries[i])
+        self.shown.get(self.sel).and_then(|&i| self.entries.get(i))
     }
 
     fn error(&mut self, msg: impl Into<String>) {
@@ -103,9 +104,7 @@ impl RecentWin {
     }
 
     /// Ask the helper which panes run which sessions; the answer decides how to open `id`.
-    fn open(&mut self, shared: &Shared) {
-        let Some(e) = self.selected() else { return };
-        let id = e.id.clone();
+    fn attach(&mut self, shared: &Shared, id: String) {
         let mut pids = Vec::new();
         for p in shared.panes.panes.values().flatten().filter(|p| !p.is_plugin && !p.exited) {
             let pid = self.pane_pids.get(&p.id).copied().or_else(|| {
@@ -174,6 +173,14 @@ impl RecentWin {
     }
 
     pub fn update(&mut self, shared: &mut Shared, event: &Event) -> bool {
+        if let Some(action) = self.session_menu.input(event, &self.helper, shared.cfg("codex_cmd").unwrap_or("codex")) {
+            match action {
+                Response::Attach(id) => self.attach(shared, id),
+                Response::Renamed => self.fetch(),
+                Response::Handled => {}
+            }
+            return true;
+        }
         match event {
             Event::PermissionRequestResult(PermissionStatus::Granted) => {
                 if self.helper.is_empty() {
@@ -205,13 +212,22 @@ impl RecentWin {
                 }
                 false
             }
-            Event::Key(key) => self.key(shared, key),
-            Event::Mouse(m) => self.mouse(shared, m),
+            Event::Key(key) => self.key(key),
+            Event::Mouse(m) => self.mouse(m),
             _ => false,
         }
     }
 
-    fn key(&mut self, shared: &Shared, key: &KeyWithModifier) -> bool {
+    fn actions(&mut self) {
+        if let Some(e) = self.shown.get(self.sel).and_then(|&i| self.entries.get(i)) {
+            let kind = if e.codex { Kind::Codex } else { Kind::Claude };
+            if let Some(&(row, _)) = self.rows_at.iter().find(|&&(_, i)| i == self.sel) {
+                self.session_menu.open(kind, &e.id, &e.cwd, &e.title, row);
+            }
+        }
+    }
+
+    fn key(&mut self, key: &KeyWithModifier) -> bool {
         if !plain(key) {
             return false;
         }
@@ -225,7 +241,7 @@ impl RecentWin {
                 }
                 BareKey::Enter => {
                     self.typing = false;
-                    self.open(shared);
+                    self.actions();
                 }
                 BareKey::Backspace => {
                     self.filter.pop();
@@ -249,7 +265,7 @@ impl RecentWin {
             BareKey::PageUp => self.move_sel(-page),
             BareKey::Home | BareKey::Char('g') => self.move_sel(isize::MIN / 2),
             BareKey::End | BareKey::Char('G') => self.move_sel(isize::MAX / 2),
-            BareKey::Enter => self.open(shared),
+            BareKey::Enter => self.actions(),
             BareKey::Char('/') => self.typing = true,
             BareKey::Char('r') => {
                 self.loading = true;
@@ -268,13 +284,13 @@ impl RecentWin {
         true
     }
 
-    fn mouse(&mut self, shared: &Shared, m: &Mouse) -> bool {
+    fn mouse(&mut self, m: &Mouse) -> bool {
         match *m {
             Mouse::LeftClick(line, _) => {
                 let line = line.max(0) as usize;
                 let Some(&(_, i)) = self.rows_at.iter().find(|(l, _)| *l == line) else { return false };
                 self.sel = i;
-                self.open(shared);
+                self.actions();
                 true
             }
             Mouse::ScrollUp(_) => {
@@ -343,9 +359,10 @@ impl RecentWin {
         }
         let foot = match &self.status {
             Some((m, err)) => ui::line(if *err { RED } else { DIM }, &format!(" {}", ui::truncate(m, w.saturating_sub(2)))),
-            None => ui::line(DIM, " j/k move  Enter open  / filter  r reload  q close   (click a row to open)"),
+            None => ui::line(DIM, " j/k move  Enter/click actions  / filter  r reload  q close"),
         };
         lines.push(foot);
+        self.session_menu.draw(&mut lines, w, rows);
         ui::print_lines(&lines, rows, cols);
     }
 }

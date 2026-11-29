@@ -9,6 +9,7 @@ use zellij_tile::prelude::*;
 
 use crate::git::{GitFile, GitRaw, GitState};
 use crate::gitctl::{GitCtl, HostAct, Out};
+use crate::session_menu::{Response, SessionMenu};
 use crate::sessions::{self, now_secs, Kind, Session, SessionScanner, MAX_SESSIONS};
 use crate::ui::{self, Line, BLUE, BOLD, CYAN, DIM, GREEN, MAGENTA, RED, YELLOW};
 use crate::Shared;
@@ -26,6 +27,7 @@ pub struct Panel {
     host_ready: bool,
     git: GitRaw,
     scanner: SessionScanner,
+    session_menu: SessionMenu,
     /// native helper that reads Codex's thread database
     helper: String,
     claude: Vec<Session>,
@@ -300,6 +302,7 @@ impl Panel {
         self.files.clear();
         self.root = None;
         self.sessions.clear();
+        self.session_menu = SessionMenu::Closed;
         self.claude.clear();
         self.codex.clear();
         (self.fsel, self.ssel, self.fscroll, self.sscroll) = (0, 0, 0, 0);
@@ -365,16 +368,14 @@ impl Panel {
     fn open_selected(&mut self, shared: &Shared) {
         match self.focus {
             Focus::Files => self.open_diff(shared, self.fsel),
-            Focus::Sessions => self.open_session(shared, self.ssel),
+            Focus::Sessions => {
+                if let (Some(s), Some(cwd)) = (self.sessions.get(self.ssel), &self.cwd) {
+                    if let Some(row) = self.clicks.iter().position(|entry| *entry == Some((Focus::Sessions, self.ssel))) {
+                        self.session_menu.open(s.kind, &s.id, cwd, &s.title, row);
+                    }
+                }
+            }
         }
-    }
-
-    /// Enter on a session: jump to it if some pane already runs it, else launch it.
-    fn open_session(&mut self, shared: &Shared, i: usize) {
-        let Some(s) = self.sessions.get(i) else { return };
-        let id = s.id.clone();
-        self.status = Some("…".into());
-        self.refresh_running(shared, Some(&id));
     }
 
     /// Enter on a file: a floating plugin pane (mode "diff") with a side-by-side diff.
@@ -582,6 +583,20 @@ impl Panel {
     }
 
     fn update_inner(&mut self, shared: &mut Shared, event: &Event) -> bool {
+        if let Some(action) = self.session_menu.input(event, &self.helper, shared.cfg("codex_cmd").unwrap_or("codex")) {
+            match action {
+                Response::Attach(id) => {
+                    self.status = Some("…".into());
+                    self.refresh_running(shared, Some(&id));
+                }
+                Response::Renamed => {
+                    self.status = Some("Session renamed".into());
+                    self.refresh_sessions();
+                }
+                Response::Handled => {}
+            }
+            return true;
+        }
         if let Event::RunCommandResult(code, stdout, stderr, ctx) = event {
             if self.ctl.on_result(ctx, *code, stdout, stderr) {
                 return true;
@@ -750,7 +765,10 @@ impl Panel {
                 let Some(Some((f, i))) = usize::try_from(*line).ok().and_then(|l| self.clicks.get(l)).copied() else {
                     return false;
                 };
-                if f == self.focus && i == self.sel(f) {
+                if f == Focus::Sessions {
+                    self.select(f, i);
+                    self.open_selected(shared);
+                } else if f == self.focus && i == self.sel(f) {
                     self.open_selected(shared);
                 } else {
                     self.select(f, i);
@@ -978,6 +996,7 @@ impl Panel {
         self.clicks = clicks;
         // the branch popup takes the panel's body; menus and prompts float over everything
         self.ctl.draw(&mut lines, cols, rows, (0, head_len, cols, body), false);
+        self.session_menu.draw(&mut lines, cols, rows);
         ui::print_lines(&lines, rows, cols);
     }
 }
