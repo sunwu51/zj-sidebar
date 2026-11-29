@@ -216,6 +216,7 @@ fn main() -> ExitCode {
         [cmd, kind, id, cwd, title, codex] if cmd == "rename-encoded" => {
             rename::decode_title(title).and_then(|title| rename::rename(kind, id, cwd, &title, codex))
         }
+        [cmd, kind, id, cwd, codex] if cmd == "archive" => rename::archive(kind, id, cwd, codex),
         [cmd, pids @ ..] if cmd == "running" => running(&pids.iter().filter_map(|p| p.parse().ok()).collect::<Vec<_>>()),
         [cmd, cwd, old, new] if cmd == "size" => highlight::size(cwd, old, new),
         [cmd, cwd, path, old, new] if cmd == "highlight" => highlight::highlight(cwd, path, old, new),

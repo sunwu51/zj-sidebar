@@ -16,6 +16,7 @@ pub struct Target {
 pub enum Action {
     Attach,
     Rename,
+    Archive,
 }
 
 #[derive(Default)]
@@ -24,12 +25,13 @@ pub enum SessionMenu {
     Closed,
     Choose(Menu<Action>, Target, String),
     Edit(Prompt<Target>, bool),
+    Archive(Menu<bool>, Target, bool),
 }
 
 pub enum Response {
     Handled,
     Attach(String),
-    Renamed,
+    Updated,
 }
 
 impl SessionMenu {
@@ -39,6 +41,15 @@ impl SessionMenu {
             vec![
                 Item::new("Attach", Action::Attach).key('a'),
                 Item::new("Rename", Action::Rename).key('r'),
+                Item::new(
+                    if kind == Kind::Codex {
+                        "Archive"
+                    } else {
+                        "Hide from sidebar"
+                    },
+                    Action::Archive,
+                )
+                .key('h'),
             ],
         )
         .below_row(row);
@@ -81,6 +92,19 @@ impl SessionMenu {
                             false,
                         );
                     }
+                    Outcome::Pick(Action::Archive) => {
+                        let codex = target.kind == Kind::Codex;
+                        let mut menu = Menu::new(
+                            if codex { "Archive session" } else { "Hide session" },
+                            vec![Item::new("Cancel", false), Item::new(if codex { "Archive" } else { "Hide" }, true)],
+                        ).message(title).message(if codex {
+                            "Archive this session and its child sessions in Codex? Use codex unarchive to restore."
+                        } else {
+                            "Hide from both sidebar session lists? The Claude conversation is kept."
+                        });
+                        menu.centered = true;
+                        *self = Self::Archive(menu, target, false);
+                    }
                     _ => {}
                 }
             }
@@ -90,7 +114,7 @@ impl SessionMenu {
                 {
                     if *code == Some(0) {
                         *self = Self::Closed;
-                        return Some(Response::Renamed);
+                        return Some(Response::Updated);
                     }
                     *saving = false;
                     prompt.label = "Name (Ctrl+U clears)".into();
@@ -138,6 +162,48 @@ impl SessionMenu {
                 Event::Mouse(_) | Event::Key(_) | Event::PastedText(_) => {}
                 _ => return None,
             },
+            Self::Archive(menu, target, saving) => {
+                if let Event::RunCommandResult(code, _, err, ctx) = event {
+                    if *saving && ctx.get("archive") == Some(&target.id) {
+                        if *code == Some(0) {
+                            *self = Self::Closed;
+                            return Some(Response::Updated);
+                        }
+                        *saving = false;
+                        menu.message
+                            .push(String::from_utf8_lossy(err).trim().to_string());
+                    } else {
+                        return None;
+                    }
+                } else {
+                    let outcome = match event {
+                        Event::Key(key) if !*saving => menu.key(key),
+                        Event::Mouse(Mouse::LeftClick(y, x)) if !*saving => {
+                            menu.click(*y as usize, *x)
+                        }
+                        Event::Key(_) | Event::Mouse(_) | Event::PastedText(_) => Outcome::Handled,
+                        _ => return None,
+                    };
+                    match outcome {
+                        Outcome::Pick(true) => {
+                            let kind = if target.kind == Kind::Codex {
+                                "codex"
+                            } else {
+                                "claude"
+                            };
+                            run_command(
+                                &[helper, "archive", kind, &target.id, &target.cwd, codex],
+                                BTreeMap::from([("archive".into(), target.id.clone())]),
+                            );
+                            *saving = true;
+                        }
+                        Outcome::Close | Outcome::Back | Outcome::Pick(false) => {
+                            *self = Self::Closed
+                        }
+                        Outcome::Handled => {}
+                    }
+                }
+            }
         }
         Some(Response::Handled)
     }
@@ -146,6 +212,7 @@ impl SessionMenu {
         match self {
             Self::Choose(menu, _, _) => menu.draw(lines, cols, rows),
             Self::Edit(prompt, _) => prompt.draw(lines, cols, rows),
+            Self::Archive(menu, _, _) => menu.draw(lines, cols, rows),
             Self::Closed => {}
         }
     }

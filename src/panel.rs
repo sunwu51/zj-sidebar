@@ -589,8 +589,8 @@ impl Panel {
                     self.status = Some("…".into());
                     self.refresh_running(shared, Some(&id));
                 }
-                Response::Renamed => {
-                    self.status = Some("Session renamed".into());
+                Response::Updated => {
+                    self.status = Some("Session list updated".into());
                     self.refresh_sessions();
                 }
                 Response::Handled => {}

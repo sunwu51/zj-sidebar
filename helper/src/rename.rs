@@ -25,7 +25,11 @@ pub fn rename(kind: &str, id: &str, cwd: &str, title: &str, codex: &str) -> Resu
         return Err("expected a session UUID and a non-empty, single-line name".into());
     }
     match kind {
-        "codex" => rename_codex(codex, id, title),
+        "codex" => codex_request(
+            codex,
+            "thread/name/set",
+            json!({"threadId":id, "name":title}),
+        ),
         "claude" => {
             let projects = crate::home_dir()
                 .ok_or("no home directory")?
@@ -36,7 +40,50 @@ pub fn rename(kind: &str, id: &str, cwd: &str, title: &str, codex: &str) -> Resu
     }
 }
 
+pub fn archive(kind: &str, id: &str, cwd: &str, codex: &str) -> Result<(), String> {
+    if !crate::is_uuid(id) {
+        return Err("expected a session UUID".into());
+    }
+    match kind {
+        "codex" => codex_request(codex, "thread/archive", json!({"threadId":id})),
+        "claude" => {
+            let projects = crate::home_dir()
+                .ok_or("no home directory")?
+                .join(".claude/projects");
+            let transcript = claude_path(&projects, id, cwd).map_err(|e| e.to_string())?;
+            let hidden = transcript
+                .parent()
+                .ok_or("invalid transcript path")?
+                .join(".zjsb-hidden");
+            fs::create_dir_all(&hidden).map_err(|e| e.to_string())?;
+            OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(hidden.join(id))
+                .map_err(|e| e.to_string())?;
+            Ok(())
+        }
+        _ => Err("unknown session type".into()),
+    }
+}
+
 fn rename_claude(projects: &Path, id: &str, cwd: &str, title: &str) -> io::Result<()> {
+    let path = claude_path(projects, id, cwd)?;
+    // Same append-only record as Claude's renameSession(). Write the whole record
+    // together so simultaneous renames don't interleave their fields.
+    let record = json!({"type":"custom-title", "sessionId":id, "customTitle":title});
+    let mut file = OpenOptions::new().append(true).read(true).open(path)?;
+    let mut last = [b'\n'];
+    if file.metadata()?.len() > 0 {
+        file.seek(SeekFrom::End(-1))?;
+        file.read_exact(&mut last)?;
+    }
+    let separator = if last == [b'\n'] { "" } else { "\n" };
+    file.write_all(format!("{separator}{record}\n").as_bytes())
+}
+
+fn claude_path(projects: &Path, id: &str, cwd: &str) -> io::Result<std::path::PathBuf> {
     let key: String = cwd
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
@@ -61,21 +108,10 @@ fn rename_claude(projects: &Path, id: &str, cwd: &str, title: &str) -> io::Resul
     if ambiguous {
         return Err(io::Error::other("multiple transcripts match this session"));
     }
-    let path = found.ok_or_else(|| io::Error::other("Claude session not found"))?;
-    // Same append-only record as Claude's renameSession(). Write the whole record
-    // together so simultaneous renames don't interleave their fields.
-    let record = json!({"type":"custom-title", "sessionId":id, "customTitle":title});
-    let mut file = OpenOptions::new().append(true).read(true).open(path)?;
-    let mut last = [b'\n'];
-    if file.metadata()?.len() > 0 {
-        file.seek(SeekFrom::End(-1))?;
-        file.read_exact(&mut last)?;
-    }
-    let separator = if last == [b'\n'] { "" } else { "\n" };
-    file.write_all(format!("{separator}{record}\n").as_bytes())
+    found.ok_or_else(|| io::Error::other("Claude session not found"))
 }
 
-fn rename_codex(exe: &str, id: &str, title: &str) -> Result<(), String> {
+fn codex_request(exe: &str, method: &'static str, params: Value) -> Result<(), String> {
     let spawn = |exe: &str| {
         Command::new(exe)
             .arg("app-server")
@@ -99,21 +135,25 @@ fn rename_codex(exe: &str, id: &str, title: &str) -> Result<(), String> {
     let input = child.stdin.take().unwrap();
     let output = child.stdout.take().unwrap();
     let (send, recv) = mpsc::channel();
-    let params = json!({"threadId":id, "name":title});
     std::thread::spawn(move || {
-        let _ = send.send(rename_rpc(input, BufReader::new(output), params));
+        let _ = send.send(codex_rpc(input, BufReader::new(output), method, params));
     });
     let result = recv.recv_timeout(Duration::from_secs(30));
     let _ = child.kill();
     let _ = child.wait();
     result
-        .map_err(|e| format!("Codex rename: {e}"))?
+        .map_err(|e| format!("Codex request: {e}"))?
         .map_err(|e| e.to_string())
 }
 
-fn rename_rpc(mut input: impl Write, mut output: impl BufRead, params: Value) -> io::Result<()> {
+fn codex_rpc(
+    mut input: impl Write,
+    mut output: impl BufRead,
+    method: &str,
+    params: Value,
+) -> io::Result<()> {
     let init = json!({"clientInfo":{"name":"zjsb-helper","version":env!("CARGO_PKG_VERSION")}});
-    for (id, method, params) in [(1, "initialize", init), (2, "thread/name/set", params)] {
+    for (id, method, params) in [(1, "initialize", init), (2, method, params)] {
         if id == 2 {
             writeln!(input, "{}", json!({"method":"initialized"}))?;
         }

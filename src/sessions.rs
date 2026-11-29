@@ -204,6 +204,9 @@ impl SessionScanner {
             if !p.extension().is_some_and(|x| x == "jsonl") {
                 continue;
             }
+            if p.file_stem().is_some_and(|id| dir.join(".zjsb-hidden").join(id).is_file()) {
+                continue;
+            }
             let Ok(meta) = e.metadata() else { continue };
             if !meta.is_file() {
                 continue;

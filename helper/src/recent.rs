@@ -126,6 +126,9 @@ fn claude(n: usize) -> Vec<Entry> {
             if !meta.is_file() || p.extension().is_none_or(|x| x != "jsonl") {
                 continue;
             }
+            if p.file_stem().is_some_and(|id| dir.path().join(".zjsb-hidden").join(id).is_file()) {
+                continue;
+            }
             let ms = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
             files.push((ms, meta.len(), p));
         }

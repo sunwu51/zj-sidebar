@@ -176,7 +176,7 @@ impl RecentWin {
         if let Some(action) = self.session_menu.input(event, &self.helper, shared.cfg("codex_cmd").unwrap_or("codex")) {
             match action {
                 Response::Attach(id) => self.attach(shared, id),
-                Response::Renamed => self.fetch(),
+                Response::Updated => self.fetch(),
                 Response::Handled => {}
             }
             return true;

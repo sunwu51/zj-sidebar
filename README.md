@@ -9,7 +9,7 @@ A [zellij](https://zellij.dev) plugin for people who run Claude Code / Codex in 
   - top: directory, branch (ahead/behind), changed files with `+added -deleted`; `Enter` on a file opens its **side-by-side diff** in a floating overlay — syntax-highlighted, the whole file with the unchanged stretches folded (unfold 50 lines at a time or all of it), searchable, and selectable with the mouse (copied to the clipboard);
   - **commit** (`c`, or `commit ▸` on the changes line): IDEA-style commit dialog with the changed files as checkboxes (all checked), "amend last commit" (pre-fills the last message) and "push after commit", and a multi-line message (`Alt+Enter` = new line); only the checked files are committed, new and deleted ones included;
   - click the branch (or `b`) for an **IntelliJ IDEA-style branch popup**: type to filter local/remote branches (remotes are fetched in the background when it opens), and per branch: checkout (a remote branch becomes a local tracking branch), new branch from it, checkout & rebase, rebase/merge into the current one, push, rename, delete; plus update (pull), push, fetch, stash/unstash, and continue/abort a merge or rebase in progress;
-  - bottom: the **Claude Code and Codex sessions of that directory**, newest first. Press `Enter` or click a session for **Attach** or **Rename**. Rename edits its saved name in place. Attach follows the usual rules:
+  - bottom: the **Claude Code and Codex sessions of that directory**, newest first. Press `Enter` or click a session for **Attach**, **Rename**, or **Archive** (Codex) / **Hide from sidebar** (Claude Code). Rename edits its saved name in place. Attach follows the usual rules:
     - already open in some pane (marked `●`) → jumps to it;
     - current shell idle → types `claude --resume <id>` / `codex resume <id>` there;
     - otherwise → opens a new tab in the same directory.
@@ -103,6 +103,9 @@ On macOS, `Alt` needs "Option as Alt/Meta" in your terminal (kitty: `macos_optio
 | `●` next to `CC`/`CX` | that session is currently running in some pane of this zellij session |
 
 Tabs without a custom name are labelled with their shell/program; groups are keyed by the directory of the tab's focused pane.
+
+
+Codex Archive uses the native archive API, including child sessions. Restore with `codex unarchive <id>`. Claude Code Hide from sidebar keeps the transcript and adds a marker at `~/.claude/projects/<project>/.zjsb-hidden/<session-id>` to hide it in both session lists. Remove that marker and refresh to show it again.
 
 ### Configuration
 
