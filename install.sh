@@ -142,6 +142,9 @@ keybinds { shared_except "locked" { ... } } in config.kdl:
     bind "Alt k" { MessagePlugin "$PLUGIN_URL" { name "recent_sessions"; }; }
 (or just click "git · sessions" at the bottom of the left sidebar)
 
+Optional agent directory tracking: click "session tracking" in the sidebar to enable,
+repair or remove Claude Code / Codex hooks. Codex requires review in /hooks afterward.
+
 A ready-to-copy config with all of this: https://github.com/sunwu51/zj-sidebar/blob/main/examples/config.kdl
 
 On first start, zellij asks the sidebar for permissions: click it and press y.

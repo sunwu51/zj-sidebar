@@ -15,10 +15,10 @@ jobs:
           targets: wasm32-wasip1
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --target wasm32-wasip1
-      - name: Unit tests (diff parser)
-        run: rustc --test --edition 2024 src/diffparse.rs -o /tmp/diffparse-tests && /tmp/diffparse-tests
-      - name: Unit tests (git log parsing and graph)
-        run: rustc --test --edition 2024 src/gitlog.rs -o /tmp/gitlog-tests && /tmp/gitlog-tests
+      - name: Plugin unit tests (host target)
+        run: |
+          HOST=$(rustc -vV | sed -n 's/^host: //p')
+          cargo test --target "$HOST"
 
   helper:
     strategy:
@@ -43,6 +43,12 @@ jobs:
       - name: Smoke test (Linux/macOS)
         if: runner.os != 'Windows'
         run: bash scripts/helper-smoke-test.sh "helper/target/$HOST/release/zjsb-helper"
+      - name: Helper tests (configuration and hook process bridge)
+        run: cargo test --target "$HOST" --manifest-path helper/Cargo.toml
+      - name: Tracking CLI smoke test (Windows, isolated config homes)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/tracking-smoke-test.ps1 -Helper "helper/target/$env:HOST/release/zjsb-helper.exe"
 
   installers:
     runs-on: ubuntu-latest

@@ -36,10 +36,115 @@ enum Click {
     Tab(usize),
     NewTab,
     Panel,
+    Tracking,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn panel_shortcuts_match_focused_pane_not_stable_tab_id_as_position() {
+        let mut shared = Shared::default();
+        // Real-world layout after closing tabs: position 2 has stable ID 4.
+        // Comparing ID 4 to positions wrongly selects the sidebar in position 4.
+        for pos in 0..5 {
+            shared.tabs.push(TabInfo { position: pos, tab_id: pos + 2, ..Default::default() });
+            shared.panes.panes.insert(pos, vec![
+                PaneInfo { id: 100 + pos as u32, is_plugin: true, ..Default::default() },
+                PaneInfo { id: 10 + pos as u32, is_selectable: true, ..Default::default() },
+            ]);
+        }
+        for pos in 0..5 {
+            shared.my_id = 100 + pos as u32;
+            assert_eq!(TabsView::owns_focused_pane(&shared, PaneId::Terminal(12)), pos == 2);
+            assert_eq!(TabsView::owns_focused_pane(&shared, PaneId::Plugin(102)), pos == 2);
+            assert!(!TabsView::owns_focused_pane(&shared, PaneId::Plugin(12)));
+        }
+        // Moving the tab changes its position but not which sidebar owns focus.
+        let moved = shared.panes.panes.remove(&2).unwrap();
+        let previous = shared.panes.panes.insert(0, moved).unwrap();
+        shared.panes.panes.insert(2, previous);
+        shared.my_id = 102;
+        assert!(TabsView::owns_focused_pane(&shared, PaneId::Terminal(12)));
+        shared.my_id = 104;
+        assert!(!TabsView::owns_focused_pane(&shared, PaneId::Terminal(12)));
+    }
+
+    #[test]
+    fn tab_click_resolves_latest_position_and_serializes_supported_command() {
+        use zellij_tile::shim::plugin_api::plugin_command::ProtobufPluginCommand;
+        let mut shared = Shared::default();
+        shared.tabs = vec![
+            TabInfo { tab_id: 10, position: 0, ..Default::default() },
+            TabInfo { tab_id: 20, position: 1, ..Default::default() },
+        ];
+        assert_eq!(tab_switch_position(&shared, 10), Some(1));
+        shared.tabs[0].position = 1;
+        shared.tabs[1].position = 0;
+        let position = tab_switch_position(&shared, 10).unwrap();
+        assert_eq!(position, 2);
+        let encoded = ProtobufPluginCommand::try_from(PluginCommand::SwitchTabTo(position)).unwrap();
+        assert!(matches!(PluginCommand::try_from(encoded).unwrap(), PluginCommand::SwitchTabTo(2)));
+        shared.tabs.retain(|t| t.tab_id != 10);
+        assert_eq!(tab_switch_position(&shared, 10), None);
+        // This Rust variant compiles, but the SDK cannot send it to the host.
+        assert!(ProtobufPluginCommand::try_from(PluginCommand::RunAction(
+            Action::GoToTabById { id: 10 }, BTreeMap::new())).is_err());
+    }
+
+    #[test]
+    fn groups_follow_agent_directory_without_reordering_folders() {
+        let view = TabsView::default();
+        let mut shared = Shared::default();
+        for (pos, id, cwd) in [(0, 10, "/b"), (1, 20, "/a")] {
+            shared.tabs.push(TabInfo { tab_id: id, position: pos, ..Default::default() });
+            shared.panes.panes.insert(pos, vec![PaneInfo { id: id as u32,
+                is_selectable: true, ..Default::default() }]);
+            shared.cwds.insert(id as u32, PathBuf::from(cwd));
+        }
+        let groups = view.groups(&mut shared);
+        assert_eq!(groups.iter().map(|g| g.key.as_str()).collect::<Vec<_>>(), vec!["/a", "/b"]);
+        assert_eq!(groups[0].tabs[0].id, 20);
+        // Zellij swaps positions; pane ids and directory ownership stay the same.
+        shared.tabs[0].position = 1;
+        shared.tabs[1].position = 0;
+        let a = shared.panes.panes.remove(&0).unwrap();
+        let b = shared.panes.panes.remove(&1).unwrap();
+        shared.panes.panes.insert(0, b);
+        shared.panes.panes.insert(1, a);
+        let groups = view.groups(&mut shared);
+        assert_eq!(groups[0].key, "/a");
+        assert_eq!(groups[0].tabs[0].position, 0);
+        shared.agent_cwds.insert(10, PathBuf::from("/a"));
+        let groups = view.groups(&mut shared);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].tabs.iter().map(|t| t.id).collect::<Vec<_>>(), vec![20, 10]);
+        assert_eq!(shared.cwds[&10], PathBuf::from("/b"));
+        // Exiting the agent restores the original terminal grouping.
+        shared.agent_cwds.clear();
+        assert_eq!(view.groups(&mut shared).len(), 2);
+    }
+
+    #[test]
+    fn hooked_and_extended_windows_paths_merge_into_one_project_group() {
+        let mut shared = Shared::default();
+        for (pos, cwd) in [r"\\?\C:\Users\sunwu\Desktop\code\zj-sidebar", r"C:\Users\sunwu\Desktop\code\zj-sidebar"].iter().enumerate() {
+            shared.tabs.push(TabInfo { tab_id: pos, position: pos, ..Default::default() });
+            shared.panes.panes.insert(pos, vec![PaneInfo { id: pos as u32,
+                is_selectable: true, ..Default::default() }]);
+            shared.agent_cwds.insert(pos as u32, PathBuf::from(cwd));
+        }
+        let groups = TabsView::default().groups(&mut shared);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].tabs.len(), 2);
+    }
 }
 
 struct TabRow {
     position: usize,
+    id: usize,
     label: String,
     active: bool,
     bell: bool,
@@ -94,6 +199,14 @@ fn now_ms() -> u128 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0)
+}
+
+// SDK 0.45.1 rejects GoToTabById during protobuf conversion. Resolve our
+// stable row ID against the latest snapshot, then use the supported shim.
+fn tab_switch_position(shared: &Shared, id: usize) -> Option<u32> {
+    shared.tabs.iter().find(|t| t.tab_id == id)
+        .and_then(|t| t.position.checked_add(1))
+        .and_then(|p| u32::try_from(p).ok())
 }
 
 fn tab_label(tab: &TabInfo, pane: Option<&PaneInfo>, all: &[PaneInfo]) -> String {
@@ -249,13 +362,19 @@ impl TabsView {
                         Self::broadcast(shared, COLLAPSED_PIPE, self.collapsed_payload());
                         true
                     }
-                    Some(Some(Click::Tab(pos))) => {
-                        switch_tab_to(*pos as u32 + 1);
+                    Some(Some(Click::Tab(id))) => {
+                        if let Some(position) = tab_switch_position(shared, *id) {
+                            switch_tab_to(position);
+                        }
                         false
                     }
                     Some(Some(Click::Panel)) => {
                         crate::trace!(shared, "click on 'git · sessions'");
                         self.toggle_panel(shared);
+                        false
+                    }
+                    Some(Some(Click::Tracking)) => {
+                        self.open_tracking(shared);
                         false
                     }
                     Some(Some(Click::NewTab)) => {
@@ -264,7 +383,7 @@ impl TabsView {
                             .iter()
                             .find(|t| t.active)
                             .and_then(|t| shared.main_pane(t.position).map(|p| p.id))
-                            .and_then(|id| shared.cwd_of(id, false))
+                            .and_then(|id| shared.project_cwd(id, false))
                             .map(|p| p.to_string_lossy().into_owned());
                         new_tab(None, cwd);
                         false
@@ -284,16 +403,42 @@ impl TabsView {
         }
     }
 
+    fn open_tracking(&self, shared: &Shared) {
+        let Some(url) = shared.my_pane().and_then(|p| p.plugin_url.clone()) else { return };
+        let mut config = BTreeMap::from([("mode".into(), "tracking".into()),
+            ("n".into(), format!("tracking{}", now_ms()))]);
+        if let Some(helper) = shared.cfg("helper") { config.insert("helper".into(), helper.into()); }
+        let mut msg = MessageToPlugin::new("open").with_plugin_url(url).with_plugin_config(config)
+            .new_plugin_instance_should_float(true)
+            .new_plugin_instance_should_have_pane_title("Session tracking")
+            .new_plugin_instance_should_be_focused();
+        if let Some(c) = FloatingPaneCoordinates::new(Some("10%".into()), Some("10%".into()), Some("80%".into()), Some("80%".into()), None, None) {
+            msg = msg.with_floating_pane_coordinates(c);
+        }
+        pipe_message_to_plugin(msg);
+    }
+
     /// Open the panel to the right of the current tab, or close it if it is open.
     /// Pipes reach every tab's instance; only the one in the focused tab acts. Background
     /// instances can hold stale tab state, so ask zellij where the focus is right now.
     fn in_focused_tab(shared: &Shared) -> bool {
-        match (get_focused_pane_info(), shared.my_tab()) {
-            (Ok((tab, _)), Some(pos)) => tab == pos,
-            // our client left the session; our tab state is frozen at that moment
-            (Err(e), _) if e.contains("not found") => false,
-            _ => shared.my_tab_active(),
+        match get_focused_pane_info() {
+            // The host's "tab_index" is a stable tab ID, while PaneManifest
+            // keys are display positions. Compare pane membership instead.
+            Ok((_, pane)) => Self::owns_focused_pane(shared, pane),
+            // Background copies can have stale active flags. If the live query
+            // fails, do not route a shortcut using that cached focus state.
+            Err(_) => false,
         }
+    }
+
+    fn owns_focused_pane(shared: &Shared, focused: PaneId) -> bool {
+        shared.my_tab().and_then(|pos| shared.panes.panes.get(&pos)).is_some_and(|panes| {
+            panes.iter().any(|p| match focused {
+                PaneId::Terminal(id) => !p.is_plugin && p.id == id,
+                PaneId::Plugin(id) => p.is_plugin && p.id == id,
+            })
+        })
     }
 
     /// The panel of this tab (tiled; floating instances of the plugin are overlays).
@@ -370,7 +515,7 @@ impl TabsView {
             return;
         };
         let term = self.back_target(shared, pos);
-        let Some(cwd) = term.and_then(|t| shared.cwd_now(t)) else { return };
+        let Some(cwd) = term.and_then(|t| shared.project_cwd(t, true)) else { return };
         self.log_requested = Some((url, cwd.to_string_lossy().into_owned()));
         set_timeout(OPEN_DELAY_SECS);
     }
@@ -490,7 +635,7 @@ impl TabsView {
         let Some(pos) = shared.my_tab() else { return };
         let target = shared.main_pane(pos).map(|p| p.id);
         crate::trace!(shared, "open: split right of target={:?}; panes_seen={}", target, Self::describe(shared, pos));
-        let cwd = target.and_then(|id| shared.cwd_now(id));
+        let cwd = target.and_then(|id| shared.project_cwd(id, true));
         let mut config: BTreeMap<String, String> = shared.config.clone();
         config.insert("mode".into(), "panel".into());
         if let Some(t) = target {
@@ -624,11 +769,12 @@ impl TabsView {
             let pane = shared.main_pane(tab.position).cloned();
             let cwd = pane
                 .as_ref()
-                .and_then(|p| shared.cwd_of(p.id, false))
+                .and_then(|p| shared.project_cwd(p.id, false))
                 .map(|p| p.to_string_lossy().into_owned());
             let key = cwd.as_deref().map(ui::norm_path).unwrap_or_else(|| "?".into());
             let row = TabRow {
                 position: tab.position,
+                id: tab.tab_id,
                 label: tab_label(
                     tab,
                     pane.as_ref(),
@@ -650,6 +796,9 @@ impl TabsView {
                 }
             }
         }
+        // Directory order must not change just because Zellij renumbered its tabs.
+        // Sorting by path also gives every plugin instance the same order.
+        groups.sort_by(|a, b| a.key.cmp(&b.key));
         // Disambiguate equal folder names with their parent folder.
         let labels: Vec<String> = groups.iter().map(|g| g.label.clone()).collect();
         for g in &mut groups {
@@ -699,7 +848,7 @@ impl TabsView {
                     l.push("", &ui::truncate(&t.label, room));
                 }
                 l.push(YELLOW, bell);
-                lines.push((l, Some(Click::Tab(t.position))));
+                lines.push((l, Some(Click::Tab(t.id))));
             }
         }
         lines.push((Line::new(), None));
@@ -709,6 +858,9 @@ impl TabsView {
         let mut panel = Line::new();
         panel.push(DIM, " ≡ git · sessions");
         lines.push((panel, Some(Click::Panel)));
+        let mut tracking = Line::new();
+        tracking.push(DIM, " ⚙ session tracking");
+        lines.push((tracking, Some(Click::Tracking)));
 
         // Keep the header pinned; scroll the rest.
         let body = rows.saturating_sub(1);

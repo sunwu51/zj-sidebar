@@ -15,11 +15,25 @@ mod imp {
     use super::Proc;
     use std::mem::size_of;
     use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE, UNICODE_STRING};
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE, UNICODE_STRING};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
     };
-    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::System::Threading::{GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    pub fn started(pid: u32) -> Option<String> {
+        unsafe {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() { return None; }
+            let mut creation: FILETIME = std::mem::zeroed();
+            let mut exit: FILETIME = std::mem::zeroed();
+            let mut kernel: FILETIME = std::mem::zeroed();
+            let mut user: FILETIME = std::mem::zeroed();
+            let ok = GetProcessTimes(h, &mut creation, &mut exit, &mut kernel, &mut user);
+            CloseHandle(h);
+            (ok != 0).then(|| format!("{}:{}", creation.dwHighDateTime, creation.dwLowDateTime))
+        }
+    }
 
     pub fn list() -> Vec<Proc> {
         let mut out = Vec::new();
@@ -78,6 +92,13 @@ mod imp {
     use super::Proc;
     use std::process::Command;
 
+    pub fn started(pid: u32) -> Option<String> {
+        let out = Command::new("ps").args(["-p", &pid.to_string(), "-o", "lstart="])
+            .env("LC_ALL", "C").output().ok()?;
+        let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !s.is_empty()).then_some(s)
+    }
+
     /// One `ps` call for everything (`-ww`: never truncate command lines).
     pub fn list() -> Vec<Proc> {
         let out = Command::new("ps")
@@ -103,4 +124,4 @@ mod imp {
     }
 }
 
-pub use imp::{cmdline, list};
+pub use imp::{cmdline, list, started};

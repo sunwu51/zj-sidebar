@@ -112,13 +112,12 @@ impl RecentWin {
             });
             if let Some(pid) = pid {
                 self.pane_pids.insert(p.id, pid);
-                pids.push(pid.to_string());
+                pids.push(serde_json::json!({"root":pid,"title":p.title}));
             }
         }
         self.status = Some(("…".into(), false));
-        let mut cmd = vec![self.helper.as_str(), "running"];
-        cmd.extend(pids.iter().map(String::as_str));
-        run_command(&cmd, BTreeMap::from([("running".to_string(), "1".to_string()), ("open".to_string(), id)]));
+        let panes = serde_json::to_string(&pids).unwrap();
+        run_command(&[self.helper.as_str(), "running-panes", &panes], BTreeMap::from([("running".to_string(), "1".to_string()), ("open".to_string(), id)]));
     }
 
     fn on_running(&mut self, shared: &Shared, stdout: &str, id: &str) {

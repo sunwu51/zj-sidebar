@@ -40,6 +40,7 @@ mod recent;
 mod sessions;
 mod session_menu;
 mod tabs;
+mod tracking;
 mod ui;
 mod widgets;
 
@@ -80,6 +81,7 @@ enum Mode {
     Diff,
     Log,
     Recent,
+    Tracking,
 }
 
 /// Session-wide facts both modes need.
@@ -98,13 +100,35 @@ pub struct Shared {
     last_alive_check: u128,
     pub tabs: Vec<TabInfo>,
     pub panes: PaneManifest,
+    /// Zellij reports panes before tabs. Publish both snapshots together so a reorder
+    /// never pairs the new pane positions with the previous tab positions.
+    pending_panes: Option<PaneManifest>,
     /// terminal pane id -> last known cwd
     pub cwds: HashMap<u32, PathBuf>,
+    /// Effective agent session cwd, kept separate from the terminal's own cwd.
+    pub agent_cwds: HashMap<u32, PathBuf>,
     /// terminal pane id -> when the last cwd lookup for it failed (ms since epoch)
     pub cwd_failed: HashMap<u32, u128>,
 }
 
 impl Shared {
+    fn update_layout(&mut self, event: &Event) -> bool {
+        match event {
+            Event::PaneUpdate(manifest) => {
+                self.pending_panes = Some(manifest.clone());
+                false
+            }
+            Event::TabUpdate(tabs) => {
+                self.tabs = tabs.clone();
+                if let Some(manifest) = self.pending_panes.take() {
+                    self.panes = manifest;
+                }
+                true
+            }
+            _ => true,
+        }
+    }
+
     pub fn my_tab(&self) -> Option<usize> {
         self.panes.panes.iter().find_map(|(pos, panes)| {
             panes
@@ -174,6 +198,12 @@ impl Shared {
         self.lookup_cwd(pane, true, true)
     }
 
+    pub fn project_cwd(&mut self, pane: u32, fresh: bool) -> Option<PathBuf> {
+        self.agent_cwds.get(&pane).cloned().or_else(|| {
+            if fresh { self.cwd_now(pane) } else { self.cwd_of(pane, false) }
+        })
+    }
+
     fn lookup_cwd(&mut self, pane: u32, fresh: bool, force: bool) -> Option<PathBuf> {
         if fresh || !self.cwds.contains_key(&pane) {
             if !self.permitted {
@@ -210,21 +240,96 @@ struct State {
     diff: diff::DiffView,
     log: gitwin::GitWin,
     recent: recent::RecentWin,
+    tracking: tracking::TrackingWin,
+    tracker: tracking::Tracker,
 }
 
 impl State {
     fn dispatch(&mut self, event: &Event) -> bool {
-        match self.mode {
+        let tracking_changed = self.tracker.result(&mut self.shared, event);
+        if matches!(self.mode, Mode::Tabs | Mode::Panel) && self.shared.permitted
+            && matches!(event, Event::TabUpdate(_) | Event::PermissionRequestResult(_)) {
+            self.tracker.request_sync(&self.shared);
+        }
+        if matches!(self.mode, Mode::Tabs | Mode::Panel) && self.shared.permitted
+            && self.shared.my_tab_active() && !self.shared.client_gone
+            && matches!(event, Event::Timer(_) | Event::TabUpdate(_)) {
+            self.tracker.poll(&self.shared);
+        }
+        let render = match self.mode {
             Mode::Tabs => self.tabs.update(&mut self.shared, event),
             Mode::Panel => self.panel.update(&mut self.shared, event),
             Mode::Diff => self.diff.update(&mut self.shared, event),
             Mode::Log => self.log.update(&mut self.shared, event),
             Mode::Recent => self.recent.update(&mut self.shared, event),
-        }
+            Mode::Tracking => self.tracking.update(&mut self.shared, event),
+        };
+        render || tracking_changed
     }
 }
 
 mod plugin_entry;
+
+#[cfg(test)]
+mod layout_tests {
+    use super::*;
+
+    fn layout(ids: &[usize]) -> (Vec<TabInfo>, PaneManifest) {
+        let tabs = ids.iter().enumerate().map(|(position, id)| TabInfo {
+            position,
+            tab_id: *id,
+            name: format!("tab-{id}"),
+            ..Default::default()
+        }).collect();
+        let panes = PaneManifest {
+            panes: ids.iter().enumerate().map(|(position, id)| (position, vec![PaneInfo {
+                id: *id as u32,
+                is_selectable: true,
+                ..Default::default()
+            }])).collect(),
+        };
+        (tabs, panes)
+    }
+
+    #[test]
+    fn reordered_tabs_keep_their_own_directories() {
+        let (tabs, panes) = layout(&[10, 20, 30]);
+        let mut shared = Shared { tabs, panes, ..Default::default() };
+        for id in [10, 20, 30] {
+            shared.cwds.insert(id, PathBuf::from(format!("/project-{id}")));
+        }
+        // Includes adjacent swaps, wraparound moves, and closing a tab (position compaction).
+        for ids in [&[20, 10, 30][..], &[30, 20, 10], &[20, 10]] {
+            let (tabs, panes) = layout(ids);
+            let previous_tabs = shared.tabs.clone();
+            let previous_panes = shared.panes.clone();
+            assert!(!shared.update_layout(&Event::PaneUpdate(panes.clone())));
+            assert_eq!(shared.tabs, previous_tabs);
+            assert_eq!(shared.panes, previous_panes);
+            assert!(shared.update_layout(&Event::TabUpdate(tabs)));
+            assert_eq!(shared.panes, panes);
+            for tab in &shared.tabs {
+                let pane = shared.main_pane(tab.position).unwrap();
+                assert_eq!(pane.id as usize, tab.tab_id);
+                assert_eq!(shared.cwds[&pane.id], PathBuf::from(format!("/project-{}", tab.tab_id)));
+            }
+        }
+    }
+
+    #[test]
+    fn initial_layout_is_published_with_the_tabs() {
+        let mut shared = Shared::default();
+        let (tabs, panes) = layout(&[4]);
+        assert!(!shared.update_layout(&Event::PaneUpdate(panes.clone())));
+        assert!(shared.panes.panes.is_empty());
+        assert!(shared.update_layout(&Event::TabUpdate(tabs.clone())));
+        assert_eq!(shared.tabs, tabs);
+        assert_eq!(shared.panes, panes);
+        // Tab-only updates (eg. bell changes) retain the current pane snapshot.
+        shared.update_layout(&Event::TabUpdate(tabs));
+        assert_eq!(shared.panes, panes);
+    }
+}
 
 fn main() {
     std::panic::set_hook(Box::new(report_panic));
@@ -237,6 +342,7 @@ impl ZellijPlugin for State {
             Some("diff") => Mode::Diff,
             Some("log") => Mode::Log,
             Some("recent") => Mode::Recent,
+            Some("tracking") => Mode::Tracking,
             _ => Mode::Tabs,
         };
         self.shared.config = configuration;
@@ -266,6 +372,7 @@ impl ZellijPlugin for State {
             EventType::Mouse,
             EventType::Timer,
             EventType::CwdChanged,
+            EventType::RunCommandResult,
         ];
         if self.mode == Mode::Panel {
             events.extend([
@@ -309,6 +416,11 @@ impl ZellijPlugin for State {
                 EventType::RunCommandResult,
             ];
             self.log.load(&self.shared);
+        }
+        if self.mode == Mode::Tracking {
+            events = vec![EventType::PermissionRequestResult, EventType::TabUpdate,
+                EventType::Key, EventType::Mouse, EventType::RunCommandResult];
+            self.tracking.load(&self.shared);
         }
         subscribe(&events);
     }
@@ -361,13 +473,11 @@ impl ZellijPlugin for State {
                 _ => {}
             }
         }
-        match &event {
-            Event::TabUpdate(tabs) => self.shared.tabs = tabs.clone(),
-            Event::PaneUpdate(manifest) => self.shared.panes = manifest.clone(),
-            Event::CwdChanged(PaneId::Terminal(id), cwd, _) => {
-                self.shared.cwds.insert(*id, clean_cwd(cwd.clone()));
-            }
-            _ => {}
+        if !self.shared.update_layout(&event) {
+            return false;
+        }
+        if let Event::CwdChanged(PaneId::Terminal(id), cwd, _) = &event {
+            self.shared.cwds.insert(*id, clean_cwd(cwd.clone()));
         }
         // The copies zellij starts for a client that attaches later can miss the Granted
         // event, which left them without cwds (one "…" group) and without the refresh timer.
@@ -386,7 +496,15 @@ impl ZellijPlugin for State {
 
     fn pipe(&mut self, msg: PipeMessage) -> bool {
         if let PipeSource::Cli(id) = &msg.source {
+            if msg.name == "tracking_status" {
+                cli_pipe_output(id, &(self.tracker.diagnostics(&self.shared) + "\n"));
+                unblock_cli_pipe_input(id);
+                return false;
+            }
             unblock_cli_pipe_input(id);
+        }
+        if let Some(changed) = self.tracker.on_pipe(&mut self.shared, &msg) {
+            return changed;
         }
         if self.mode != Mode::Tabs {
             return false;
@@ -437,6 +555,7 @@ impl ZellijPlugin for State {
             Mode::Diff => self.diff.render(&mut self.shared, rows, cols),
             Mode::Log => self.log.render(&mut self.shared, rows, cols),
             Mode::Recent => self.recent.render(&mut self.shared, rows, cols),
+            Mode::Tracking => self.tracking.render(rows, cols),
         }
     }
 }

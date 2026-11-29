@@ -290,7 +290,7 @@ impl Panel {
 
     fn refresh_cwd(&mut self, shared: &mut Shared) -> bool {
         let Some(t) = self.target else { return false };
-        let Some(cwd) = shared.cwd_now(t) else { return false };
+        let Some(cwd) = shared.project_cwd(t, true) else { return false };
         let cwd = cwd.to_string_lossy().into_owned();
         if self.cwd.as_deref() == Some(cwd.as_str()) {
             return false;
@@ -338,7 +338,7 @@ impl Panel {
             };
             if let Some(pid) = pid {
                 self.pane_pids.insert(p.id, pid);
-                pids.push(pid.to_string());
+                pids.push(serde_json::json!({"root":pid,"title":p.title}));
             }
         }
         let mut ctx = BTreeMap::from([("running".to_string(), "1".to_string())]);
@@ -348,9 +348,8 @@ impl Panel {
         if let Some(id) = open {
             ctx.insert("open".into(), id.to_string());
         }
-        let mut cmd = vec![self.helper.as_str(), "running"];
-        cmd.extend(pids.iter().map(String::as_str));
-        run_command(&cmd, ctx);
+        let panes = serde_json::to_string(&pids).unwrap();
+        run_command(&[self.helper.as_str(), "running-panes", &panes], ctx);
     }
 
     fn on_running(&mut self, stdout: &str) {

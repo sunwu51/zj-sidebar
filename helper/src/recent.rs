@@ -57,6 +57,21 @@ fn read_head(path: &Path, max: u64) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
+/// Exact resume-id fallback only: never infer a live session from file mtime.
+pub(crate) fn claude_cwd(id: &str) -> Option<String> {
+    if !crate::is_uuid(id) { return None; }
+    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from)
+        .or_else(|| crate::home_dir().map(|h| h.join(".claude")))?.join("projects");
+    for project in fs::read_dir(dir).ok()?.flatten() {
+        let path = project.path().join(format!("{id}.jsonl"));
+        if !path.is_file() { continue; }
+        return read_head(&path, 128 * 1024).lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find_map(|v| v.get("cwd").and_then(Value::as_str).map(String::from));
+    }
+    None
+}
+
 fn read_tail(path: &Path, len: u64, max: u64) -> String {
     let Ok(mut f) = File::open(path) else { return String::new() };
     let start = len.saturating_sub(max);

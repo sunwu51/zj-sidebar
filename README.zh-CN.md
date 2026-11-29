@@ -91,6 +91,38 @@ macOS 上 `Alt` 需要终端开启 “Option 当 Alt/Meta”（kitty：`macos_op
 
 ## 使用
 
+### 可选：Codex / Claude Code 会话目录跟踪
+
+点击侧栏底部 **⚙ session tracking**，选择 **Enable Claude Code** 或 **Enable Codex**。
+同一窗口也提供版本和配置状态、**Repair**、**Remove**、**Refresh status**。
+安装不是必选项；只有点击 Enable / Repair / Remove 才会改动 agent 配置。
+
+- helper 把上报 hooks 合并进当前用户的 Claude Code `settings.json` 或 Codex `hooks.json`，保留其他设置及 hooks；修改前在配置旁保存 `.zjsb-<pid>-<时间>.bak` 备份。
+- 支持 `CLAUDE_CONFIG_DIR` / `CODEX_HOME`；这些路径取自 helper 运行环境（从侧栏操作时是 Zellij 的环境）。每个远程主机或独立配置目录需要分别启用。
+- **Codex 安装后需要在 `/hooks` 中审阅并信任**；Claude Code 请重新加载 hooks 或重启。窗口收到上报后显示 `report received`；这表示曾收到上报，不代表所有切换路径均已验证。配置被禁用或改坏时使用 Repair；Repair 不会擅自开启用户禁用的全局 hooks。
+- hooks 只记录 agent 类型、进程身份、会话 ID、有效目录及更新时间，保存在 helper 旁的 `session-tracking/`；不保存提示词或回复。上报失败不会阻止 agent 工作。
+
+普通终端按自身工作目录归类；agent 按识别到的当前会话目录归类。切换到其他项目的会话后，该 tab 移到对应目录组；切回来则移回。退出 agent 后恢复终端目录。左侧栏约每 2 秒刷新一次；目录组按路径排序，tab 在组内按 Zellij 当前顺序排列，点击通过稳定 tab ID 定位，避免序号变化造成错位。
+
+**未安装 hooks 时**：优先尝试 Claude Code 的本地进程会话记录，再尝试显式 `resume UUID` 的会话元数据，最后使用终端工作目录。启动参数不能反映后来的应用内切换，历史元数据也未必是恢复后实际采用的目录，因此这只是尽力识别。Codex 的部分启动路径会延后到首次提问才触发 hook；尚未上报时采用上述回退。
+
+Claude 的 agent view / 后台会话可能由独立 daemon 托管，不在终端的子进程树内。此时 helper 会读取官方 `claude agents --json`，用终端当前显示的会话名唯一匹配存活会话，再读取它的目录。这也适用于 Git/会话面板的 Attach。关闭终端标题更新、手动覆盖 pane 标题或存在同名会话时，这条绑定可能无法确认，会保留进程识别的回退结果；不会按名称相似程度或最近修改时间猜测。Windows 的 `\\?\C:\...` 和 `C:\...`（以及 UNC 对应形式）统一为同一分组路径。
+
+已确认的会话目录会同步给其他 tab 的侧栏实例，切换 tab 不必重新等待轮询。较旧的查询响应不会覆盖较新的目录快照。诊断各实例的缓存可运行 `zellij --session <会话名> pipe --name tracking_status -- snapshot`（只读）。
+
+也可以在终端直接管理（将 `zjsb-helper` 替换为安装的完整路径；Windows 文件名为 `zjsb-helper.exe`）：
+
+```text
+zjsb-helper tracking status
+zjsb-helper tracking install claude
+zjsb-helper tracking install codex
+zjsb-helper tracking repair codex
+zjsb-helper tracking uninstall claude
+zjsb-helper tracking uninstall codex
+```
+
+Remove 只移除本插件添加的 hook，不还原整份备份，避免覆盖安装后用户修改的设置。
+
 | | |
 |---|---|
 | 左侧栏 | 点分组标题折叠；点一行切换；`+ new tab` 在当前目录新开；滚轮滚动 |

@@ -17,6 +17,8 @@ mod highlight;
 mod procs;
 mod recent;
 mod rename;
+mod tracking;
+mod claude_view;
 
 use std::collections::{BTreeSet, HashMap};
 use std::env;
@@ -163,14 +165,23 @@ fn session_from_cmdline(cmdline: &str) -> Option<(&'static str, String)> {
 }
 
 /// Claude Code records each running process in `~/.claude/sessions/<pid>.json`.
-fn claude_session_of(pid: u32) -> Option<String> {
-    let path = home_dir()?.join(".claude").join("sessions").join(format!("{pid}.json"));
+fn claude_session_of(pid: u32) -> Option<serde_json::Value> {
+    let dir = env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| home_dir().map(|h| h.join(".claude")))?;
+    let path = dir.join("sessions").join(format!("{pid}.json"));
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
-    v.get("sessionId")?.as_str().map(String::from)
+    Some(json!({"kind":"claude", "id":v.get("sessionId")?.as_str()?,
+        "cwd":v.get("cwd").and_then(serde_json::Value::as_str), "source":"native"}))
 }
 
-fn running(roots: &[u32]) -> Result<(), String> {
+fn running(roots: &[u32], titles: &HashMap<u32, String>) -> Result<(), String> {
     let all = procs::list();
+    if all.is_empty() { return Err("process snapshot unavailable; keeping last known state".into()); }
+    let live = tracking::live(&all);
+    let native: HashMap<_, _> = all.iter()
+        .filter(|p| ["claude", "node", "bun"].iter().any(|n| p.exe.contains(n)))
+        .filter_map(|p| claude_session_of(p.pid).map(|v| (p.pid, v))).collect();
+    let mut codex_dirs = None;
+    let mut claude_dirs = HashMap::new();
     let mut children: HashMap<u32, Vec<&procs::Proc>> = HashMap::new();
     for p in &all {
         if p.pid != p.ppid {
@@ -179,30 +190,75 @@ fn running(roots: &[u32]) -> Result<(), String> {
     }
     let by_pid: HashMap<u32, &procs::Proc> = all.iter().map(|p| (p.pid, p)).collect();
     let mut seen = BTreeSet::new();
+    let mut inventory = None;
+    let mut inventory_requested = false;
+    let live_pids: Vec<_> = all.iter().filter(|p| p.exe.contains("claude")).map(|p| p.pid).collect();
     for &root in roots {
+        let mut records = Vec::new();
+        let mut has_claude = false;
         // the pane's own process counts too (a pane started directly as `claude`)
-        let mut stack = vec![root];
+        let mut stack = vec![(root, 0u32)];
         let mut visited = BTreeSet::new();
-        while let Some(pid) = stack.pop() {
+        while let Some((pid, depth)) = stack.pop() {
             if !visited.insert(pid) {
                 continue;
             }
-            stack.extend(children.get(&pid).into_iter().flatten().map(|c| c.pid));
+            stack.extend(children.get(&pid).into_iter().flatten().map(|c| (c.pid, depth + 1)));
             let Some(p) = by_pid.get(&pid) else { continue };
+            has_claude |= p.exe.contains("claude");
             // Reading a command line costs a syscall per process on Windows, so skip
             // processes that can't be an agent; on Unix the listing has them already.
             if cfg!(windows) && !["claude", "codex", "node", "bun"].iter().any(|n| p.exe.contains(n)) {
                 continue;
             }
-            let found = claude_session_of(p.pid)
-                .map(|id| ("claude", id))
-                .or_else(|| procs::cmdline(p).as_deref().and_then(session_from_cmdline));
-            if let Some((kind, id)) = found {
-                if seen.insert((root, kind, id.clone())) {
-                    println!("{}", json!({ "root": root, "kind": kind, "id": id }));
+            let found = live.get(&pid).cloned().or_else(|| native.get(&pid).cloned())
+                .or_else(|| {
+                    // npm wrappers keep their original argv after an in-app resume.
+                    // A live hook from their actual child agent supersedes that argv.
+                    if live.keys().chain(native.keys()).any(|child| {
+                        let mut ancestor = *child;
+                        let mut checked = BTreeSet::new();
+                        while checked.insert(ancestor) {
+                            let Some(p) = by_pid.get(&ancestor) else { break };
+                            if p.ppid == pid { return true; }
+                            ancestor = p.ppid;
+                        }
+                        false
+                    }) { return None; }
+                    let cmdline = procs::cmdline(p)?;
+                    let (kind, id) = session_from_cmdline(&cmdline)?;
+                    let cwd = if kind == "codex" {
+                        let dirs = codex_dirs.get_or_insert_with(|| codex_threads(None).unwrap_or_default()
+                            .into_iter().map(|t| (t.id, t.cwd)).collect::<HashMap<_, _>>());
+                        dirs.get(&id).cloned()
+                    } else {
+                        claude_dirs.entry(id.clone()).or_insert_with(|| recent::claude_cwd(&id)).clone()
+                    };
+                    Some(json!({"kind":kind,"id":id,"cwd":cwd,"source":"argv"}))
+                });
+            if let Some(mut value) = found {
+                let kind = value["kind"].as_str().unwrap_or_default().to_string();
+                has_claude |= kind == "claude";
+                let id = value["id"].as_str().unwrap_or_default().to_string();
+                if seen.insert((root, kind, id)) {
+                    value["root"] = json!(root);
+                    value["pid"] = json!(pid);
+                    value["depth"] = json!(depth);
+                    records.push(value);
                 }
             }
         }
+        if has_claude && let Some(title) = titles.get(&root) {
+            if !inventory_requested {
+                inventory = claude_view::inventory();
+                inventory_requested = true;
+            }
+            if let Some(mut resolved) = inventory.as_ref().and_then(|list| claude_view::resolve(title, list, &live_pids)) {
+                resolved["root"] = json!(root);
+                records = vec![resolved];
+            }
+        }
+        for value in records { println!("{value}"); }
     }
     Ok(())
 }
@@ -210,6 +266,9 @@ fn running(roots: &[u32]) -> Result<(), String> {
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
     let result = match args.as_slice() {
+        [cmd, kind] if cmd == "tracking-hook" => { tracking::hook(kind); Ok(()) }
+        [cmd, action] if cmd == "tracking" => tracking::cli(action, None),
+        [cmd, action, kind] if cmd == "tracking" => tracking::cli(action, Some(kind)),
         [cmd, cwd] if cmd == "codex" => codex(cwd),
         [cmd, n] if cmd == "recent" => recent::recent(n.parse().unwrap_or(50)),
         [cmd, kind, id, cwd, title, codex] if cmd == "rename" => rename::rename(kind, id, cwd, title, codex),
@@ -217,10 +276,20 @@ fn main() -> ExitCode {
             rename::decode_title(title).and_then(|title| rename::rename(kind, id, cwd, &title, codex))
         }
         [cmd, kind, id, cwd, codex] if cmd == "archive" => rename::archive(kind, id, cwd, codex),
-        [cmd, pids @ ..] if cmd == "running" => running(&pids.iter().filter_map(|p| p.parse().ok()).collect::<Vec<_>>()),
+        [cmd, panes] if cmd == "running-panes" => {
+            match serde_json::from_str::<Vec<serde_json::Value>>(panes) {
+                Ok(panes) => {
+                    let titles: HashMap<_, _> = panes.iter().filter_map(|p| Some((
+                        u32::try_from(p["root"].as_u64()?).ok()?, p["title"].as_str()?.to_string()))).collect();
+                    running(&titles.keys().copied().collect::<Vec<_>>(), &titles)
+                }
+                Err(e) => Err(format!("invalid pane snapshot: {e}")),
+            }
+        }
+        [cmd, pids @ ..] if cmd == "running" => running(&pids.iter().filter_map(|p| p.parse().ok()).collect::<Vec<_>>(), &HashMap::new()),
         [cmd, cwd, old, new] if cmd == "size" => highlight::size(cwd, old, new),
         [cmd, cwd, path, old, new] if cmd == "highlight" => highlight::highlight(cwd, path, old, new),
-        _ => Err("usage: zjsb-helper codex <cwd> | recent <n> | rename <kind> <id> <cwd> <title> <codex-executable> | running <pid>... | size <cwd> <old> <new> | highlight <cwd> <path> <old> <new>".into()),
+        _ => Err("usage: zjsb-helper tracking status | tracking <install|repair|uninstall> <codex|claude> | codex <cwd> | recent <n> | rename <kind> <id> <cwd> <title> <codex-executable> | running <pid>... | size <cwd> <old> <new> | highlight <cwd> <path> <old> <new>".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

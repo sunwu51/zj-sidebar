@@ -318,6 +318,15 @@ pub fn basename(path: &str) -> &str {
 /// Normalize a path for comparison. Windows paths (`C:\..`, `\\..`) are case-insensitive
 /// with unified separators; everything else is compared as is.
 pub fn norm_path(path: &str) -> String {
+    // Windows APIs and agent metadata may use the extended-length spelling of
+    // the very same path. Normalize both local and UNC prefixes before grouping.
+    let canonical_unc;
+    let path = if let Some(rest) = path.strip_prefix(r"\\?\UNC\").or_else(|| path.strip_prefix(r"\\?\unc\")) {
+        canonical_unc = format!(r"\\{rest}");
+        canonical_unc.as_str()
+    } else {
+        path.strip_prefix(r"\\?\").unwrap_or(path)
+    };
     let windows = path.starts_with(r"\\") || path.as_bytes().get(1) == Some(&b':');
     if windows {
         let mut p = path.replace('/', "\\").to_lowercase();
@@ -370,6 +379,16 @@ pub fn shell_command(shell: &str, cmd: &str) -> (String, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_extended_paths_share_group_keys_with_regular_paths() {
+        assert_eq!(norm_path(r"\\?\C:\Users\sunwu\Desktop\code\zj-sidebar"),
+            norm_path(r"c:/Users/sunwu/Desktop/code/zj-sidebar/"));
+        assert_eq!(norm_path(r"\\?\UNC\server\share\Project\"),
+            norm_path(r"\\server\share\project"));
+        assert_eq!(norm_path("/workspace/Project"), "/workspace/Project");
+        assert_ne!(norm_path("/workspace/Project"), norm_path("/workspace/project"));
+    }
 
     #[test]
     fn emoji_presentation_renders_explicit_cells_without_changing_layout_width() {

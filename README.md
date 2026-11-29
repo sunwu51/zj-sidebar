@@ -92,6 +92,39 @@ On macOS, `Alt` needs "Option as Alt/Meta" in your terminal (kitty: `macos_optio
 
 ## Using it
 
+### Optional agent session-directory tracking
+
+Click **⚙ session tracking** at the bottom of the sidebar, then **Enable Claude Code** or **Enable Codex**.
+The setup window also shows versions/configuration status and offers **Repair**, **Remove**, and **Refresh status**.
+Opening the window or refreshing status does not install hooks.
+
+The helper merges its hooks into the current user's Claude `settings.json` or Codex `hooks.json`, preserving existing settings/hooks and keeping a `.zjsb-<pid>-<time>.bak` backup beside the configuration. It honors `CLAUDE_CONFIG_DIR` and `CODEX_HOME` in the helper's environment (the Zellij environment when launched from the sidebar). Enable tracking separately on each remote host or configuration home.
+
+**Codex requires reviewing and trusting the installed definitions in `/hooks`.** Reload Claude's hooks or restart Claude after setup. `report received` means a report has been observed since the configuration changed; it does not guarantee every switching path is covered. Repair does not override a user's global hook-disable setting.
+
+Hooks store only provider, process identity, session ID, effective cwd and update time under `session-tracking/` next to the helper. They do not store prompts/responses, and reporting failures do not block the agent.
+
+Regular terminals stay grouped by terminal cwd. Agent tabs use their detected session cwd, move between project groups when sessions switch, and return to terminal cwd after the agent exits. Polling runs about every two seconds. Directory groups are sorted by path, tabs within a group follow Zellij order, and clicks target stable tab IDs rather than mutable positions.
+
+Without hooks, discovery tries Claude's native per-process session records and explicit resume-ID metadata before falling back to terminal cwd. This is best effort: argv cannot reflect later in-app switches, and saved metadata may differ from the cwd actually chosen on resume. Some Codex startup paths defer hooks until the first prompt.
+
+Claude agent-view/background sessions may live under an independent daemon, outside the terminal's process tree. The helper queries the supported `claude agents --json` inventory and resolves a unique exact match between the current terminal session title and a live session name, then uses that session's cwd. Panel/recent-session Attach uses the same discovery. Disabled/overridden terminal titles or duplicate names can prevent this binding; discovery then retains the process-based fallback rather than guessing by name similarity or file modification time. Windows extended-length and ordinary path spellings (including UNC) share the same directory group.
+
+Confirmed session directories are synchronized to inactive sidebar instances so tab switches do not wait for a fresh poll. Older query responses cannot replace newer snapshots. Read-only cache diagnostics: `zellij --session <session> pipe --name tracking_status -- snapshot`.
+
+CLI alternative (use the installed helper's full path; `zjsb-helper.exe` on Windows):
+
+```text
+zjsb-helper tracking status
+zjsb-helper tracking install claude
+zjsb-helper tracking install codex
+zjsb-helper tracking repair codex
+zjsb-helper tracking uninstall claude
+zjsb-helper tracking uninstall codex
+```
+
+Removal deletes only this integration's handlers, rather than restoring an entire backup over subsequent user edits.
+
 | | |
 |---|---|
 | Left sidebar | click a group header to fold; click a row to switch; `+ new tab` opens one in the current directory; mouse wheel scrolls |
