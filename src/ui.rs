@@ -315,18 +315,31 @@ pub fn basename(path: &str) -> &str {
     t.rsplit(['/', '\\']).next().filter(|s| !s.is_empty()).unwrap_or(t)
 }
 
+/// User-facing cwd for shell launches. Keep case intact and only remove Windows
+/// filesystem prefixes that have an equivalent ordinary drive/UNC spelling.
+pub fn shell_path(path: &str) -> String {
+    let path = path.strip_prefix(r"Microsoft.PowerShell.Core\FileSystem::")
+        .or_else(|| path.strip_prefix("FileSystem::")).unwrap_or(path);
+    if path.get(..8).is_some_and(|p| p.eq_ignore_ascii_case(r"\\?\UNC\")) {
+        return format!(r"\\{}", &path[8..]);
+    }
+    if let Some(rest) = path.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+            && matches!(bytes[2], b'\\' | b'/') {
+            return rest.to_string();
+        }
+    }
+    path.to_string()
+}
+
 /// Normalize a path for comparison. Windows paths (`C:\..`, `\\..`) are case-insensitive
 /// with unified separators; everything else is compared as is.
 pub fn norm_path(path: &str) -> String {
     // Windows APIs and agent metadata may use the extended-length spelling of
     // the very same path. Normalize both local and UNC prefixes before grouping.
-    let canonical_unc;
-    let path = if let Some(rest) = path.strip_prefix(r"\\?\UNC\").or_else(|| path.strip_prefix(r"\\?\unc\")) {
-        canonical_unc = format!(r"\\{rest}");
-        canonical_unc.as_str()
-    } else {
-        path.strip_prefix(r"\\?\").unwrap_or(path)
-    };
+    let shell_path = shell_path(path);
+    let path = shell_path.as_str();
     let windows = path.starts_with(r"\\") || path.as_bytes().get(1) == Some(&b':');
     if windows {
         let mut p = path.replace('/', "\\").to_lowercase();
@@ -379,6 +392,21 @@ pub fn shell_command(shell: &str, cmd: &str) -> (String, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_paths_preserve_case_and_handle_both_agent_directory_spellings() {
+        for (path, expected) in [
+            (r"C:\Work\Claude Project", r"C:\Work\Claude Project"),
+            (r"\\?\C:\Work\Codex Project", r"C:\Work\Codex Project"),
+            (r"Microsoft.PowerShell.Core\FileSystem::C:\Work\Project", r"C:\Work\Project"),
+            (r"FileSystem::\\?\C:\Work\Project", r"C:\Work\Project"),
+            (r"\\?\unc\Server\Share\Project", r"\\Server\Share\Project"),
+            (r"\\?\Volume{example}\Project", r"\\?\Volume{example}\Project"),
+            ("/Work/Project", "/Work/Project"),
+        ] {
+            assert_eq!(shell_path(path), expected);
+        }
+    }
 
     #[test]
     fn windows_extended_paths_share_group_keys_with_regular_paths() {

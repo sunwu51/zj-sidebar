@@ -2571,7 +2571,7 @@ dependencies = [
 
 [[package]]
 name = "zj-sidebar"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "serde_json",
  "unicode-segmentation",

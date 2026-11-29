@@ -65,7 +65,7 @@ fn parse(out: &str) -> Vec<Entry> {
                 codex: s("kind")? == "codex",
                 id: s("id")?,
                 title: s("title")?,
-                cwd: s("cwd")?,
+                cwd: ui::shell_path(&s("cwd")?),
                 updated: v.get("updated_ms")?.as_u64()? / 1000,
             })
         })

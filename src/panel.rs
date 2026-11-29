@@ -127,7 +127,7 @@ fn git_ctx(kind: &str, cwd: &str) -> BTreeMap<String, String> {
 impl Panel {
     pub fn load(&mut self, shared: &Shared) {
         self.target = shared.cfg("target_pane").and_then(|s| s.parse().ok());
-        self.cwd = shared.cfg("target_cwd").map(String::from);
+        self.cwd = shared.cfg("target_cwd").map(ui::shell_path);
         self.home = shared.cfg("home").map(PathBuf::from);
         self.helper = shared.cfg("helper").unwrap_or("").to_string();
         self.ignore = shared.cfg("placeholder").and_then(|s| s.parse().ok());
@@ -498,7 +498,7 @@ impl Panel {
             .unwrap_or_else(|| self.default_shell.clone());
         let (path, args) = ui::shell_command(&shell, &cmd);
         let (tab, _) = open_command_pane_in_new_tab(
-            CommandToRun { path: path.into(), args, cwd: self.cwd.clone().map(PathBuf::from) },
+            CommandToRun { path: path.into(), args, cwd: self.cwd.as_deref().map(ui::shell_path).map(PathBuf::from) },
             BTreeMap::new(),
         );
         self.status = Some(match tab {

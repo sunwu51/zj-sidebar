@@ -68,9 +68,9 @@ fn now_ms() -> u128 {
 
 /// zellij may report cwds with a trailing separator (`C:\dir\`); drop it.
 fn clean_cwd(p: PathBuf) -> PathBuf {
-    let s = p.to_string_lossy().into_owned();
+    let s = ui::shell_path(&p.to_string_lossy());
     let t = s.trim_end_matches(['/', '\\']);
-    if t.is_empty() || t.ends_with(':') { p } else { PathBuf::from(t) }
+    if t.is_empty() || t.ends_with(':') { PathBuf::from(s) } else { PathBuf::from(t) }
 }
 
 #[derive(Default, PartialEq, Eq, Debug)]
@@ -100,9 +100,11 @@ pub struct Shared {
     last_alive_check: u128,
     pub tabs: Vec<TabInfo>,
     pub panes: PaneManifest,
-    /// Zellij reports panes before tabs. Publish both snapshots together so a reorder
-    /// never pairs the new pane positions with the previous tab positions.
+    /// Publish position changes together, regardless of which update arrives first.
     pending_panes: Option<PaneManifest>,
+    pending_tabs: Option<Vec<TabInfo>>,
+    /// Last focused terminal by stable tab ID, including when focus moves to a panel.
+    main_panes: HashMap<usize, u32>,
     /// terminal pane id -> last known cwd
     pub cwds: HashMap<u32, PathBuf>,
     /// Effective agent session cwd, kept separate from the terminal's own cwd.
@@ -116,17 +118,31 @@ impl Shared {
         match event {
             Event::PaneUpdate(manifest) => {
                 self.pending_panes = Some(manifest.clone());
-                false
             }
             Event::TabUpdate(tabs) => {
-                self.tabs = tabs.clone();
-                if let Some(manifest) = self.pending_panes.take() {
-                    self.panes = manifest;
+                if self.pending_panes.is_none() && same_tab_positions(&self.tabs, tabs) {
+                    self.tabs = tabs.clone();
+                    return true;
                 }
-                true
+                self.pending_tabs = Some(tabs.clone());
             }
-            _ => true,
+            _ => return true,
         }
+        let (Some(tabs), Some(panes)) = (&self.pending_tabs, &self.pending_panes) else {
+            return false;
+        };
+        if tabs.len() != panes.panes.len() || tabs.iter().any(|t| !panes.panes.contains_key(&t.position)) {
+            return false;
+        }
+        self.tabs = self.pending_tabs.take().unwrap();
+        self.panes = self.pending_panes.take().unwrap();
+        self.main_panes.retain(|id, _| self.tabs.iter().any(|t| t.tab_id == *id));
+        for tab in &self.tabs {
+            if let Some(pane) = self.panes.panes[&tab.position].iter().find(|p| p.is_focused && Self::is_main_terminal(p)) {
+                self.main_panes.insert(tab.tab_id, pane.id);
+            }
+        }
+        true
     }
 
     pub fn my_tab(&self) -> Option<usize> {
@@ -175,14 +191,19 @@ impl Shared {
             .is_none_or(|t| t.other_focused_clients.iter().all(|c| *c > self.my_client))
     }
 
-    /// The tiled terminal pane that represents a tab (its focused one, else the first).
+    fn is_main_terminal(p: &PaneInfo) -> bool {
+        !p.is_plugin && !p.is_floating && !p.is_suppressed && p.is_selectable
+            && p.title != tabs::PLACEHOLDER_TITLE
+    }
+
+    /// Keep the last focused terminal when focus is on a plugin or another tab.
     pub fn main_pane(&self, pos: usize) -> Option<&PaneInfo> {
         let panes = self.panes.panes.get(&pos)?;
-        let mut terms = panes
-            .iter()
-            .filter(|p| !p.is_plugin && !p.is_floating && !p.is_suppressed && p.is_selectable);
-        let first = terms.clone().next();
-        terms.find(|p| p.is_focused).or(first)
+        let remembered = self.tab_at(pos).and_then(|tab| self.main_panes.get(&tab.tab_id));
+        let terms = panes.iter().filter(|p| Self::is_main_terminal(p));
+        terms.clone().find(|p| p.is_focused)
+            .or_else(|| terms.clone().find(|p| Some(&p.id) == remembered))
+            .or_else(|| terms.min_by_key(|p| p.id))
     }
 
     /// Cached cwd of a terminal pane, asking zellij when unknown (or when `fresh`). A lookup
@@ -201,7 +222,7 @@ impl Shared {
     pub fn project_cwd(&mut self, pane: u32, fresh: bool) -> Option<PathBuf> {
         self.agent_cwds.get(&pane).cloned().or_else(|| {
             if fresh { self.cwd_now(pane) } else { self.cwd_of(pane, false) }
-        })
+        }).map(clean_cwd)
     }
 
     fn lookup_cwd(&mut self, pane: u32, fresh: bool, force: bool) -> Option<PathBuf> {
@@ -229,6 +250,12 @@ impl Shared {
     pub fn cfg(&self, key: &str) -> Option<&str> {
         self.config.get(key).map(String::as_str).filter(|s| !s.is_empty())
     }
+}
+
+fn same_tab_positions(a: &[TabInfo], b: &[TabInfo]) -> bool {
+    a.len() == b.len() && a.iter().all(|tab| {
+        b.iter().any(|other| other.tab_id == tab.tab_id && other.position == tab.position)
+    })
 }
 
 #[derive(Default)]
@@ -274,6 +301,23 @@ mod plugin_entry;
 mod layout_tests {
     use super::*;
 
+    #[test]
+    fn agent_project_cwd_is_safe_for_new_powershell_tabs() {
+        let mut shared = Shared::default();
+        for (input, expected) in [
+            // Claude currently reports ordinary drive paths; these stay intact.
+            (r"C:\Work\MyProject", r"C:\Work\MyProject"),
+            (r"\\?\C:\Work\MyProject", r"C:\Work\MyProject"),
+            (r"Microsoft.PowerShell.Core\FileSystem::\\?\C:\Work\MyProject", r"C:\Work\MyProject"),
+            (r"\\?\C:\", r"C:\"),
+            (r"\\?\UNC\Server\Share\Project", r"\\Server\Share\Project"),
+            ("/work/MyProject", "/work/MyProject"),
+        ] {
+            shared.agent_cwds.insert(1, PathBuf::from(input));
+            assert_eq!(shared.project_cwd(1, false), Some(PathBuf::from(expected)));
+        }
+    }
+
     fn layout(ids: &[usize]) -> (Vec<TabInfo>, PaneManifest) {
         let tabs = ids.iter().enumerate().map(|(position, id)| TabInfo {
             position,
@@ -299,14 +343,23 @@ mod layout_tests {
             shared.cwds.insert(id, PathBuf::from(format!("/project-{id}")));
         }
         // Includes adjacent swaps, wraparound moves, and closing a tab (position compaction).
-        for ids in [&[20, 10, 30][..], &[30, 20, 10], &[20, 10]] {
+        for (ids, tabs_first) in [
+            (&[20, 10, 30][..], false),
+            (&[30, 20, 10][..], true),
+            (&[20, 10][..], true),
+        ] {
             let (tabs, panes) = layout(ids);
             let previous_tabs = shared.tabs.clone();
             let previous_panes = shared.panes.clone();
-            assert!(!shared.update_layout(&Event::PaneUpdate(panes.clone())));
+            let (first, second) = if tabs_first {
+                (Event::TabUpdate(tabs), Event::PaneUpdate(panes.clone()))
+            } else {
+                (Event::PaneUpdate(panes.clone()), Event::TabUpdate(tabs))
+            };
+            assert!(!shared.update_layout(&first));
             assert_eq!(shared.tabs, previous_tabs);
             assert_eq!(shared.panes, previous_panes);
-            assert!(shared.update_layout(&Event::TabUpdate(tabs)));
+            assert!(shared.update_layout(&second));
             assert_eq!(shared.panes, panes);
             for tab in &shared.tabs {
                 let pane = shared.main_pane(tab.position).unwrap();
@@ -314,6 +367,33 @@ mod layout_tests {
                 assert_eq!(shared.cwds[&pane.id], PathBuf::from(format!("/project-{}", tab.tab_id)));
             }
         }
+    }
+
+    #[test]
+    fn focus_loss_and_panel_placeholder_keep_the_last_terminal() {
+        let mut shared = Shared::default();
+        let (tabs, mut panes) = layout(&[4, 5]);
+        panes.panes.get_mut(&0).unwrap().push(PaneInfo {
+            id: 99, is_focused: true, is_selectable: true, ..Default::default()
+        });
+        shared.update_layout(&Event::PaneUpdate(panes.clone()));
+        shared.update_layout(&Event::TabUpdate(tabs.clone()));
+        assert_eq!(shared.main_pane(0).unwrap().id, 99);
+
+        let terms = panes.panes.get_mut(&0).unwrap();
+        terms[1].is_focused = false;
+        terms.push(PaneInfo {
+            id: 100, is_focused: true, is_selectable: true,
+            title: tabs::PLACEHOLDER_TITLE.into(), ..Default::default()
+        });
+        shared.update_layout(&Event::PaneUpdate(panes.clone()));
+        shared.update_layout(&Event::TabUpdate(tabs.clone()));
+        assert_eq!(shared.main_pane(0).unwrap().id, 99);
+
+        panes.panes.get_mut(&0).unwrap()[0].is_focused = true;
+        shared.update_layout(&Event::PaneUpdate(panes));
+        shared.update_layout(&Event::TabUpdate(tabs));
+        assert_eq!(shared.main_pane(0).unwrap().id, 4);
     }
 
     #[test]
@@ -473,7 +553,11 @@ impl ZellijPlugin for State {
                 _ => {}
             }
         }
-        if !self.shared.update_layout(&event) {
+        if matches!(self.mode, Mode::Diff | Mode::Log | Mode::Tracking) {
+            if let Event::TabUpdate(tabs) = &event {
+                self.shared.tabs = tabs.clone();
+            }
+        } else if !self.shared.update_layout(&event) {
             return false;
         }
         if let Event::CwdChanged(PaneId::Terminal(id), cwd, _) = &event {

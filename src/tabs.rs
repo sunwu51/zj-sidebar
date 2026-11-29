@@ -18,7 +18,7 @@ const REFRESH_SECS: f64 = 2.0;
 const OPEN_DELAY_SECS: f64 = 0.05;
 const PANEL_TITLE: &str = "git · sessions";
 /// Short-lived pane that reserves the panel's spot to the right of the focused pane.
-const PLACEHOLDER_TITLE: &str = "zjsb-placeholder";
+pub(crate) const PLACEHOLDER_TITLE: &str = "zjsb-placeholder";
 /// Waits on stdin forever: cheap, available wherever git is, and still alive
 /// (so killable) when we close it.
 const PLACEHOLDER_CMD: &[&str] = &["git", "hash-object", "--stdin"];
