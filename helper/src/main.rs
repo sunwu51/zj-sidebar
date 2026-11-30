@@ -178,7 +178,10 @@ fn running(roots: &[u32], titles: &HashMap<u32, String>) -> Result<(), String> {
     if all.is_empty() { return Err("process snapshot unavailable; keeping last known state".into()); }
     let live = tracking::live(&all);
     let native: HashMap<_, _> = all.iter()
-        .filter(|p| ["claude", "node", "bun"].iter().any(|n| p.exe.contains(n)))
+        // Unix launchers can appear under an interpreter name (eg. python3).
+        // The per-PID native record is authoritative there; don't discard it
+        // based on the executable name.
+        .filter(|p| !cfg!(windows) || ["claude", "node", "bun"].iter().any(|n| p.exe.contains(n)))
         .filter_map(|p| claude_session_of(p.pid).map(|v| (p.pid, v))).collect();
     let mut codex_dirs = None;
     let mut claude_dirs = HashMap::new();
