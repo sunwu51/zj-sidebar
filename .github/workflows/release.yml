@@ -5,15 +5,24 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (for example, v0.8.1)
+        required: true
+        type: string
 
 permissions:
   contents: write
 
 jobs:
   plugin:
+    if: ${{ startsWith(inputs.tag || github.ref_name, 'v') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-wasip1
@@ -26,13 +35,14 @@ jobs:
           if-no-files-found: error
 
   helper:
+    if: ${{ startsWith(inputs.tag || github.ref_name, 'v') }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - { os: windows-latest, target: x86_64-pc-windows-msvc, ext: ".exe" }
-          - { os: macos-latest, target: aarch64-apple-darwin, ext: "" }
-          - { os: macos-latest, target: x86_64-apple-darwin, ext: "" }
+          - { os: macos-15, target: aarch64-apple-darwin, ext: "" }
+          - { os: macos-15, target: x86_64-apple-darwin, ext: "" }
           - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, ext: "", zig: true }
           - { os: ubuntu-latest, target: aarch64-unknown-linux-musl, ext: "", zig: true }
     runs-on: ${{ matrix.os }}
@@ -41,6 +51,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -79,6 +91,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -98,5 +112,6 @@ jobs:
           cat SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
           files: dist/*
           generate_release_notes: true

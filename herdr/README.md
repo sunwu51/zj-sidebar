@@ -67,6 +67,21 @@ or focused terminal panes updates the contents without creating a split.
 To keep a custom layout unmodified, use `--mod-only` and the legacy
 **Open Git + Sessions Split Pane** command instead.
 
+### Floating shell
+
+In **Herdr + Git Sidebar**, press `Ctrl+Shift+U` (`Cmd+Shift+U` on macOS) or
+choose **Toggle Floating Shell** from the command palette. This opens the
+machine's default shell in the focused terminal's current directory. If no
+terminal directory is available, it uses the active space's folder. Click inside
+the shell to give it keyboard focus, or drag the title bar to move it. Press the
+shortcut again, click **Close**, or type `exit` to end the shell and close the
+window.
+
+The installer leaves existing shortcuts intact. If the default key is taken,
+use the palette or add your preferred key to `layout:zjsb-main` in `keys.json`
+with the action `zjsb-sheet-tabs.toggle-floating-shell`. Remove that entry when
+uninstalling the layout.
+
 ### Text size
 
 With **Herdr + Git Sidebar** active, go to **Settings → Look → Git + Sessions

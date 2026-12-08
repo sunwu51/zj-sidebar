@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { adjacentChange, changeStarts, diffChangeDestination, filterSessions, layoutNode, parseGit, parseSessions, PROJECT_SIDEBAR,
-  PROJECT_TEXT_SIZE, projectSidebarLocation, projectSidebarVisible, projectSize, resumeArgs, runningTarget, withoutBranch, withWorktreeStats }
+  PROJECT_TEXT_SIZE, projectSidebarLocation, projectSidebarVisible, projectSize, resumeArgs, runningTarget, sessionDisplayPath, withoutBranch, withWorktreeStats }
   from "./zjsb-project-panel/data.js";
-import { withProjectSidebar, withProjectTabs } from "./sidebar-layout.mjs";
+import { addFloatingShellKey, withProjectSidebar, withProjectTabs } from "./sidebar-layout.mjs";
 import { columnAtUtf16, diffBackgrounds, diffMatches, diffRowAt, diffRowPitch, diffRowTint, diffSyntaxRuns, dragDiffSelection, selectedDiffText,
   selectionUnit, utf16AtColumn } from "./zjsb-project-panel/diff-data.js";
 
@@ -126,6 +126,21 @@ test("right sidebar shares the bundled stack without changing the terminal or st
   assert.throws(() => withProjectTabs("unsupported newer version"), /Unsupported Herdr sheet-tabs/);
 });
 
+test("the floating shell shortcut is layout-scoped and preserves custom bindings", () => {
+  const layout = "layout:zjsb-main";
+  const command = "zjsb-sheet-tabs.toggle-floating-shell";
+  const keys = { global: { f2: "tab.rename" }, [layout]: { "ctrl-shift-b": "layout.toggle:panel" } };
+  const installed = addFloatingShellKey(keys, "win32");
+  assert.deepEqual(installed[layout], { ...keys[layout], "ctrl-shift-u": command });
+  assert.equal(installed.global, keys.global);
+  assert.equal(addFloatingShellKey(installed, "win32"), installed);
+  assert.equal(addFloatingShellKey(keys, "darwin")[layout]["cmd-shift-u"], command);
+  const conflict = { terminal: { "ctrl-shift-u": "terminal" } };
+  assert.equal(addFloatingShellKey(conflict, "win32"), conflict);
+  const custom = { [layout]: { f8: command } };
+  assert.equal(addFloatingShellKey(custom, "win32"), custom);
+});
+
 test("the text size applies the same scale to glyphs and virtual rows", () => {
   const large = projectSize({ [PROJECT_TEXT_SIZE]: "large" });
   const small = projectSize({ [PROJECT_TEXT_SIZE]: "small" });
@@ -231,6 +246,25 @@ test("worktree badges distinguish text counts, binary, and unavailable counts", 
 
 const id = "11111111-1111-1111-1111-111111111111";
 const session = { kind: "codex", id, title: "Planning", cwd: "/tmp/project", updated_ms: 1 };
+
+test("session display shortens Windows extended paths without changing recorded directories", () => {
+  const windows = "c:\\Work\\项目";
+  const unc = "\\\\server\\share\\project";
+  const device = "\\\\?\\Volume{example}\\project";
+  const cases = [
+    ["\\\\?\\" + windows, windows],
+    ["\\\\?\\unc\\server\\share\\project", unc],
+    [windows, windows],
+    [unc, unc],
+    [device, device],
+    [session.cwd, session.cwd],
+  ];
+  for (const [cwd, expected] of cases) {
+    const [record] = parseSessions(JSON.stringify({ ...session, cwd }));
+    assert.equal(sessionDisplayPath(record.cwd), expected);
+    assert.equal(record.cwd, cwd);
+  }
+});
 
 test("history validates records before generating resume arguments", () => {
   const invalid = { ...session, id: "--help" };

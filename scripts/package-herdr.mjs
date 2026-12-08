@@ -14,7 +14,7 @@ try {
   const bundle = join(stage, name);
   mkdirSync(join(bundle, MOD), { recursive: true });
   mkdirSync(join(bundle, "helpers"));
-  for (const file of ["README.md", "install.mjs", "sidebar-layout.mjs", "project.svg", ...modFiles.map(f => join(MOD, f))]) {
+  for (const file of ["README.md", "install.mjs", "sidebar-layout.mjs", "floating-shell.js", "project.svg", ...modFiles.map(f => join(MOD, f))]) {
     copyFileSync(join(repo, "herdr", file), join(bundle, file));
   }
   copyFileSync(join(repo, "LICENSE"), join(bundle, "LICENSE"));

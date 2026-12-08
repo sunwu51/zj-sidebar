@@ -34,6 +34,7 @@ test("Herdr release includes the runtime mod and all standalone release helpers 
     assert.deepEqual(readFileSync(join(bundle, "helpers", helper)), readFileSync(join(dir, helper)));
   }
   assert.ok(existsSync(join(bundle, "project.svg")));
+  assert.ok(existsSync(join(bundle, "floating-shell.js")));
   assert.ok(existsSync(join(bundle, "README.md")));
   assert.ok(existsSync(join(bundle, "LICENSE")));
   assert.ok(!existsSync(join(bundle, "zj-sidebar.wasm")));

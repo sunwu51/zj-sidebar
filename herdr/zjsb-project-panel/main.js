@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { h_flex, Scrollbar, v_flex, v_virtual_list } from "gpui-base";
-import { checking, exec, focused, layout, layoutOptions, panes, props, shared, spaces, theme, window } from "herdr";
+import { checking, exec, focused, layout, layoutOptions, panes, props, run, shared, spaces, theme, window } from "herdr";
 import { parseGit, parseSessions, projectSidebarLocation, projectSidebarVisible, projectSize,
   withWorktreeStats } from "./data.js";
 import { DiffView, GitCompareLocal, GitLog, GitMenu, openDiff, openGitLog } from "./git-ui.js";
@@ -37,6 +37,17 @@ function rowsFor(cache) {
 export default class ProjectPanel extends View {
   init(_props, cx) {
     const p = props();
+    if (p?.view === "floating-shell-title") {
+      this.view = { render: () => {
+        const t = theme();
+        return h_flex().size_full().px(10).gap(8).items_center()
+          .child(label("Shell", t.foreground).flex_none())
+          .child(pathLabel(p.cwd, t.muted).flex_1().min_w(0))
+          .child(button("close-shell", "Close", t, px => px, () => run("terminal.kill", { terminal: p.address }))
+            .on_mouse_down("left", (_event, cx) => cx.stop_propagation()));
+      } };
+      return;
+    }
     if (p?.view === "git-log") {
       this.view = new GitLog(p, cx);
       return;

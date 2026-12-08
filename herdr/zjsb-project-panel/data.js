@@ -143,6 +143,14 @@ export function parseSessions(output) {
 
 export const sessionKey = session => session.kind + ":" + session.id;
 
+export function sessionDisplayPath(cwd) {
+  if (!cwd.startsWith("\\\\?\\")) return cwd;
+  const path = cwd.slice(4);
+  if (/^[a-z]:\\/i.test(path)) return path;
+  if (/^UNC\\[^\\]+\\[^\\]+/i.test(path)) return "\\\\" + path.slice(4);
+  return cwd;
+}
+
 export function filterSessions(rows, query) {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return rows.filter(row => {
