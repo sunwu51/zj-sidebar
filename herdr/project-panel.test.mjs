@@ -3,7 +3,7 @@ import test from "node:test";
 import { adjacentChange, changeStarts, diffChangeDestination, filterSessions, layoutNode, parseGit, parseSessions, PROJECT_SIDEBAR,
   PROJECT_TEXT_SIZE, projectSidebarLocation, projectSidebarVisible, projectSize, resumeArgs, runningTarget, sessionDisplayPath, withoutBranch, withWorktreeStats }
   from "./zjsb-project-panel/data.js";
-import { withProjectSidebar, withProjectTabs } from "./sidebar-layout.mjs";
+import { addFloatingShellKey, withProjectSidebar, withProjectTabs } from "./sidebar-layout.mjs";
 import { columnAtUtf16, diffBackgrounds, diffMatches, diffRowAt, diffRowPitch, diffRowTint, diffSyntaxRuns, dragDiffSelection, selectedDiffText,
   selectionUnit, utf16AtColumn } from "./zjsb-project-panel/diff-data.js";
 
@@ -124,6 +124,21 @@ test("right sidebar shares the bundled stack without changing the terminal or st
   assert.deepEqual(withProjectSidebar(installed), installed);
   assert.throws(() => withProjectSidebar({ children: [main] }), /expected tab bar/);
   assert.throws(() => withProjectTabs("unsupported newer version"), /Unsupported Herdr sheet-tabs/);
+});
+
+test("the floating shell shortcut is layout-scoped and preserves custom bindings", () => {
+  const layout = "layout:zjsb-main";
+  const command = "zjsb-sheet-tabs.toggle-floating-shell";
+  const keys = { global: { f2: "tab.rename" }, [layout]: { "ctrl-shift-b": "layout.toggle:panel" } };
+  const installed = addFloatingShellKey(keys, "win32");
+  assert.deepEqual(installed[layout], { ...keys[layout], "ctrl-shift-u": command });
+  assert.equal(installed.global, keys.global);
+  assert.equal(addFloatingShellKey(installed, "win32"), installed);
+  assert.equal(addFloatingShellKey(keys, "darwin")[layout]["cmd-shift-u"], command);
+  const conflict = { terminal: { "ctrl-shift-u": "terminal" } };
+  assert.equal(addFloatingShellKey(conflict, "win32"), conflict);
+  const custom = { [layout]: { f8: command } };
+  assert.equal(addFloatingShellKey(custom, "win32"), custom);
 });
 
 test("the text size applies the same scale to glyphs and virtual rows", () => {
