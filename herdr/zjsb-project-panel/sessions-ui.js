@@ -1,7 +1,7 @@
 import { div } from "gpui-kit";
 import { h_flex, Input, InputState, Scrollbar, v_flex, v_virtual_list } from "gpui-base";
 import { checking, closeOverlay, exec, layoutOptions, notify, openOverlay, panes, run, setShared, shared, spaces, terminals, theme } from "herdr";
-import { filterSessions, parseSessions, projectSize, resumeArgs, runningTarget, sessionKey } from "./data.js";
+import { filterSessions, parseSessions, projectSize, resumeArgs, runningTarget, sessionDisplayPath, sessionKey } from "./data.js";
 import { button, helperPath, label, MOD, oneLine, SESSIONS_CHANGED, shortError } from "./ui.js";
 
 export function openRecentSessions(context) {
@@ -163,7 +163,7 @@ export class RecentSessions {
       .child(label(kind === "claude" ? "Claude" : "Codex", kind === "claude" ? t.ansi3 : t.accent).w(size(48)).flex_none())
       .child(v_flex().flex_1().min_w(0).gap(2)
         .child(label(oneLine(title), t.foreground))
-        .child(label(oneLine(cwd), t.muted).text_size(size(10))))
+        .child(label(oneLine(sessionDisplayPath(cwd)), t.muted).text_size(size(10))))
       .child(label(age(updated_ms), t.muted).text_size(size(10)).flex_none());
   }
 

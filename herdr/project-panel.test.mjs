@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { adjacentChange, changeStarts, diffChangeDestination, filterSessions, layoutNode, parseGit, parseSessions, PROJECT_SIDEBAR,
-  PROJECT_TEXT_SIZE, projectSidebarLocation, projectSidebarVisible, projectSize, resumeArgs, runningTarget, withoutBranch, withWorktreeStats }
+  PROJECT_TEXT_SIZE, projectSidebarLocation, projectSidebarVisible, projectSize, resumeArgs, runningTarget, sessionDisplayPath, withoutBranch, withWorktreeStats }
   from "./zjsb-project-panel/data.js";
 import { withProjectSidebar, withProjectTabs } from "./sidebar-layout.mjs";
 import { columnAtUtf16, diffBackgrounds, diffMatches, diffRowAt, diffRowPitch, diffRowTint, diffSyntaxRuns, dragDiffSelection, selectedDiffText,
@@ -231,6 +231,25 @@ test("worktree badges distinguish text counts, binary, and unavailable counts", 
 
 const id = "11111111-1111-1111-1111-111111111111";
 const session = { kind: "codex", id, title: "Planning", cwd: "/tmp/project", updated_ms: 1 };
+
+test("session display shortens Windows extended paths without changing recorded directories", () => {
+  const windows = "c:\\Work\\项目";
+  const unc = "\\\\server\\share\\project";
+  const device = "\\\\?\\Volume{example}\\project";
+  const cases = [
+    ["\\\\?\\" + windows, windows],
+    ["\\\\?\\unc\\server\\share\\project", unc],
+    [windows, windows],
+    [unc, unc],
+    [device, device],
+    [session.cwd, session.cwd],
+  ];
+  for (const [cwd, expected] of cases) {
+    const [record] = parseSessions(JSON.stringify({ ...session, cwd }));
+    assert.equal(sessionDisplayPath(record.cwd), expected);
+    assert.equal(record.cwd, cwd);
+  }
+});
 
 test("history validates records before generating resume arguments", () => {
   const invalid = { ...session, id: "--help" };
