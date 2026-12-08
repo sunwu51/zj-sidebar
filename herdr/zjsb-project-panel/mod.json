@@ -1,0 +1,12 @@
+{
+  "place": "none",
+  "palette": [
+    {
+      "title": "Open Git + Sessions Split Pane",
+      "group": "Project",
+      "command": "pane.split",
+      "args": { "direction": "right", "mod": "zjsb-project-panel" },
+      "words": "zj-sidebar changes branch codex claude history resume"
+    }
+  ]
+}

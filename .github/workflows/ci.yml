@@ -43,6 +43,15 @@ jobs:
       - name: Smoke test (Linux/macOS)
         if: runner.os != 'Windows'
         run: bash scripts/helper-smoke-test.sh "helper/target/$HOST/release/zjsb-helper"
+      - name: Herdr Git views integration (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: python3 scripts/herdr-git-test.py "helper/target/$HOST/release/zjsb-helper"
+      - name: Herdr Git actions integration (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: python3 scripts/herdr-git-actions-test.py "helper/target/$HOST/release/zjsb-helper"
+      - name: Session rename integration (Linux/macOS)
+        if: runner.os != 'Windows'
+        run: python3 scripts/session-rename-test.py "helper/target/$HOST/release/zjsb-helper"
       - name: Helper tests (configuration and hook process bridge)
         run: cargo test --target "$HOST" --manifest-path helper/Cargo.toml
       - name: Tracking CLI smoke test (Windows, isolated config homes)
@@ -55,3 +64,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash -n install.sh
+      - run: bash -n herdr/install.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node --test herdr/project-panel.test.mjs scripts/herdr-release.test.mjs

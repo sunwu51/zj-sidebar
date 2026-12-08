@@ -150,6 +150,23 @@ fn spans_of<'a>(syntax: &SyntaxReference, lines: impl Iterator<Item = &'a str>) 
     out
 }
 
+/// The native view receives UTF-16 offsets, so it can slice its JS strings
+/// without splitting a code point. Both UIs use the same parser and token rules.
+pub(crate) fn display_spans(path: &str, lines: &[&str]) -> Vec<Vec<(usize, usize, char)>> {
+    let Some(syntax) = syntax_for(path) else { return Vec::new() };
+    spans_of(syntax, lines.iter().copied().take(MAX_LINES)).into_iter()
+        .zip(lines).map(|(spans, &line)| {
+            let (mut byte, mut offset) = (0usize, 0usize);
+            spans.into_iter().filter_map(|(start, end, tok)| {
+                offset += line.get(byte..start)?.encode_utf16().count();
+                let from = offset;
+                offset += line.get(start..end)?.encode_utf16().count();
+                byte = end;
+                Some((from, offset, tok.code()))
+            }).collect()
+        }).collect()
+}
+
 /// The content of a version (empty when it doesn't exist).
 fn read(cwd: &str, spec: &str) -> Vec<u8> {
     if let Some(rest) = spec.strip_prefix("git:") {

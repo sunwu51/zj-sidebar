@@ -4,6 +4,8 @@
 
 一个 [zellij](https://zellij.dev) 插件，适合同时在很多项目里跑 Claude Code / Codex 的人。
 
+可以选择 [Zellij 插件](#zellij) 或 [Herdr App 原生 Git + 会话侧栏](#herdr-app)，两者独立安装。
+
 - **左侧竖向标签栏**，按**工作目录分组**；点击分组标题折叠/展开，点击标签切换。
 - **右侧 Git + 会话面板**（点击或快捷键呼出）：
   - 上半：目录名、分支（领先/落后）、改动文件及 `+新增 -删除` 行数；在文件上按 `Enter` 会在浮层里打开**左右对比的 diff**——带语法高亮，显示整个文件，没有改动的部分折叠起来（可一次展开 50 行或全部展开），能在文件内搜索，也能用鼠标选中文字（自动复制到剪贴板）；
@@ -14,6 +16,7 @@
     - 当前 shell 空闲 → 在当前窗口输入 `claude --resume <id>` / `codex resume <id>`；
     - 否则 → 在同目录新开一个 tab。
 - **Git Log 窗口**（分支行右侧的 `log ▸`、面板里按 `l`，或在 shell 里按 `Alt+Shift+g`）：所有分支的提交树，每行有 hash、引用、提交信息、作者、时间（提交之间有连接行，泳道的线是连续的）；右侧是选中提交改动的文件和完整提交信息，在文件上按 `Enter` 查看该提交的 diff。**搜索框**（`/`）支持字段语法：`branch:master & author:frank & file:Foo.java & msg:'内容'`；直接输入纯文本则按提交信息搜索。在提交上按 `Enter`（或 `m`；终端支持时也可右键）弹出 IDEA 的常用操作：复制 hash、checkout 该版本、新建分支/标签、cherry-pick、revert、reset（soft/mixed/hard/keep）、撤销提交、修改提交信息、从此处交互式 rebase、push 到此处；在文件上按 `m`：查看 diff、与本地对比、文件历史、从该版本取回。所有会改动文件、历史或远程的操作（stash、pull、push、merge、rebase、cherry-pick、revert、reset、撤销提交、删除分支……）都会先确认；git 命令失败时（push 被拒、远程连不上……）会弹窗显示完整的错误信息，直到你关闭。
+- **Zellij 0.46 起**：黄色 `!` 标记需要处理的标签页，折叠的分组也会标记被隐藏的标签页。
 - 支持 **Linux、macOS、Windows**（zellij ≥ 0.45）。
 
 ![screenshot](docs/screenshot.png)
@@ -32,7 +35,9 @@ diff 浮层（语法高亮；没有改动的部分被折叠，`[↓ 14] [↑ 14]
 
 ## 安装
 
-需要 [zellij](https://zellij.dev/documentation/installation) 0.45.x 和 `git`。
+### Zellij
+
+需要 [zellij](https://zellij.dev/documentation/installation) 0.45 或更新版本，以及 `git`。`!` 标记依赖 Zellij 0.46 的注意力跟踪和标签标记，这两项默认开启。
 
 **Linux / macOS**
 
@@ -70,11 +75,11 @@ default_layout "sidebar"
 
 **首次启动**：侧边栏会向 zellij 申请权限，点一下侧边栏，按 `y`。（全新的 zellij 还会弹自己的首次向导，按 `Esc`。从 0.1.x 升级后会再申请一次，用于"复制 hash"的剪贴板权限。）
 
-### 示例配置
+#### 示例配置
 
 [`examples/config.kdl`](examples/config.kdl) 把下面这些写在了一个文件里（默认布局、面板键 `Alt+d`、悬浮 shell 键 `Alt+j`）。它只是在 zellij 默认配置上追加，可以直接当作你的 `config.kdl`，或合并进已有的配置。
 
-### 可选：面板快捷键
+#### 可选：面板快捷键
 
 点击左侧栏底部的 `≡ git · sessions`，或绑定快捷键（安装脚本会打印带你真实路径的这一行），写在 `keybinds { shared_except "locked" { … } }` 里：
 
@@ -89,7 +94,27 @@ bind "Alt k" { MessagePlugin "file:~/.config/zellij/plugins/zj-sidebar.wasm" { n
 
 macOS 上 `Alt` 需要终端开启 “Option 当 Alt/Meta”（kitty：`macos_option_as_alt yes`；iTerm2：Profiles → Keys → Left Option = Esc+；Terminal.app：Use Option as Meta key；Alacritty：`option_as_alt = "Both"`）。
 
-## 使用
+### Herdr App
+
+安装 [Herdr App](https://herdr.dev/download/) 并保持运行，确保 `herdr-app`、Git 和 Node.js 18+ 在 `PATH` 上。
+
+**macOS / Linux**（需要 `curl` 和 `unzip`）
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/sunwu51/zj-sidebar/main/herdr/install-release.mjs | node --input-type=module
+```
+
+**Windows x64（原生 PowerShell）**（使用 Windows 的 `curl.exe` 和 `tar.exe`）
+
+```powershell
+irm https://raw.githubusercontent.com/sunwu51/zj-sidebar/main/herdr/install-release.mjs | node --input-type=module
+```
+
+命令会从 [GitHub Releases](https://github.com/sunwu51/zj-sidebar/releases) 下载并校验 `zjsb-herdr-mod.zip`。装好后，点击右上角 **Files / Changes** 旁边的 **Git + Sessions**。
+
+ZIP 自带匹配的原生 helper，不需要 Rust 或 Zellij。仓库根目录的 `install.sh` / `install.ps1` **只装 Zellij 版**。Windows 命令暂不涵盖 Herdr 的 WSL 模式。没有 ZIP 的旧 Release 只包含 Zellij 版；手动解压安装和源码安装见 [Herdr 指南](herdr/README.md)。
+
+## 使用（Zellij）
 
 ### 可选：Codex / Claude Code 会话目录跟踪
 
@@ -203,7 +228,7 @@ rustc --test --edition 2024 src/gitlog.rs -o /tmp/gl && /tmp/gl                 
 cargo test --release --target "$(rustc -vV | sed -n 's/^host: //p')"      # 在本机跑全部插件单元测试
 ```
 
-发布：推送 `vX.Y.Z` 标签，工作流会构建 wasm 插件和各平台 helper（Windows x64、Linux x64/arm64 静态 musl、macOS x64/arm64），连同 `SHA256SUMS` 一起发布。
+发布：推送 `vX.Y.Z` 标签，工作流会发布 Zellij 的 `zj-sidebar.wasm` 和 Herdr 的 `zjsb-herdr-mod.zip`。ZIP 内含同次构建的各平台 helper（Windows x64、Linux x64/arm64 静态 musl、macOS x64/arm64）；独立 helper 文件继续保留，兼容原有 Zellij 安装器。`SHA256SUMS` 覆盖两个插件文件及独立 helper。
 
 ## 许可证
 

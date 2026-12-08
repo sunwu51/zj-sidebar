@@ -813,7 +813,7 @@ impl GitCtl {
                     None => a.push("--root".into()),
                 }
                 open_command_pane_floating(
-                    CommandToRun { path: "git".into(), args: a, cwd: Some(PathBuf::from(&self.cwd)) },
+                    CommandToRun { path: "git".into(), args: a, cwd: Some(PathBuf::from(&self.cwd)), ..Default::default() },
                     FloatingPaneCoordinates::new(Some("8%".into()), Some("8%".into()), Some("84%".into()), Some("80%".into()), None, None),
                     BTreeMap::new(),
                 );

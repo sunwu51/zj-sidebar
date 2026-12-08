@@ -1,7 +1,7 @@
 name: Release
 
-# Push a tag like v0.1.0 to build and publish the release assets that install.sh /
-# install.ps1 download: zj-sidebar.wasm, zjsb-helper-<target>[.exe] and SHA256SUMS.
+# Push a v* tag to publish zj-sidebar.wasm (Zellij) and zjsb-herdr-mod.zip (Herdr),
+# plus the original standalone helper downloads and SHA256SUMS.
 on:
   push:
     tags: ["v*"]
@@ -23,6 +23,7 @@ jobs:
         with:
           name: plugin
           path: target/wasm32-wasip1/release/zj-sidebar.wasm
+          if-no-files-found: error
 
   helper:
     strategy:
@@ -71,15 +72,25 @@ jobs:
         with:
           name: helper-${{ matrix.target }}
           path: out/*
+          if-no-files-found: error
 
   release:
     needs: [plugin, helper]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      - name: Package Herdr mod
+        run: |
+          node --test herdr/project-panel.test.mjs scripts/herdr-release.test.mjs
+          node scripts/package-herdr.mjs dist
+          unzip -tq dist/zjsb-herdr-mod.zip
       - name: Checksums
         run: |
           cd dist

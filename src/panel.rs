@@ -498,7 +498,7 @@ impl Panel {
             .unwrap_or_else(|| self.default_shell.clone());
         let (path, args) = ui::shell_command(&shell, &cmd);
         let (tab, _) = open_command_pane_in_new_tab(
-            CommandToRun { path: path.into(), args, cwd: self.cwd.as_deref().map(ui::shell_path).map(PathBuf::from) },
+            CommandToRun { path: path.into(), args, cwd: self.cwd.as_deref().map(ui::shell_path).map(PathBuf::from), ..Default::default() },
             BTreeMap::new(),
         );
         self.status = Some(match tab {

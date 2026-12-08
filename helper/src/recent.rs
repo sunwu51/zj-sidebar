@@ -1,4 +1,4 @@
-//! The newest agent sessions across all directories (`zjsb-helper recent <n>`).
+//! The newest agent sessions (`zjsb-helper recent <n> [cwd]`).
 
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
@@ -60,16 +60,14 @@ fn read_head(path: &Path, max: u64) -> String {
 /// Exact resume-id fallback only: never infer a live session from file mtime.
 pub(crate) fn claude_cwd(id: &str) -> Option<String> {
     if !crate::is_uuid(id) { return None; }
-    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").map(std::path::PathBuf::from)
-        .or_else(|| crate::home_dir().map(|h| h.join(".claude")))?.join("projects");
-    for project in fs::read_dir(dir).ok()?.flatten() {
-        let path = project.path().join(format!("{id}.jsonl"));
-        if !path.is_file() { continue; }
-        return read_head(&path, 128 * 1024).lines()
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .find_map(|v| v.get("cwd").and_then(Value::as_str).map(String::from));
-    }
-    None
+    let file = format!("{id}.jsonl");
+    let mut matches = fs::read_dir(crate::claude_projects()?).ok()?.flatten()
+        .map(|dir| dir.path().join(&file)).filter(|path| path.is_file());
+    let path = matches.next()?;
+    if matches.next().is_some() { return None; }
+    read_head(&path, 128 * 1024).lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find_map(|v| v.get("cwd").and_then(Value::as_str).map(String::from))
 }
 
 fn read_tail(path: &Path, len: u64, max: u64) -> String {
@@ -131,17 +129,28 @@ fn claude_entry(path: &Path, len: u64, mtime_ms: i64) -> Option<Entry> {
 
 /// The `n` newest Claude sessions: the files are ordered by mtime first, so only about
 /// `n` of them are ever parsed.
-fn claude(n: usize) -> Vec<Entry> {
-    let Some(projects) = crate::home_dir().map(|h| h.join(".claude").join("projects")) else { return Vec::new() };
+fn claude(n: usize, cwd: Option<&str>) -> Vec<Entry> {
+    let Some(projects) = crate::claude_projects() else { return Vec::new() };
+    let want = cwd.map(crate::norm);
+    let project_key = want.as_ref().map(|cwd| {
+        cwd.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect::<String>()
+    });
     let mut files = Vec::new();
     for dir in fs::read_dir(&projects).into_iter().flatten().flatten() {
+        let hidden = dir.path().join(".zjsb-hidden");
+        if let Some(key) = &project_key {
+            let name = dir.file_name();
+            let name = name.to_string_lossy();
+            let matches = if cfg!(windows) { name.eq_ignore_ascii_case(key) } else { &name == key };
+            if !matches { continue; }
+        }
         for f in fs::read_dir(dir.path()).into_iter().flatten().flatten() {
             let p = f.path();
             let Ok(meta) = f.metadata() else { continue };
             if !meta.is_file() || p.extension().is_none_or(|x| x != "jsonl") {
                 continue;
             }
-            if p.file_stem().is_some_and(|id| dir.path().join(".zjsb-hidden").join(id).is_file()) {
+            if p.file_stem().is_some_and(|id| hidden.join(id).is_file()) {
                 continue;
             }
             let ms = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as i64);
@@ -151,13 +160,20 @@ fn claude(n: usize) -> Vec<Entry> {
     files.sort_by(|a, b| b.0.cmp(&a.0));
     // the file's mtime is not the last message's time (Claude appends metadata to old
     // sessions), so look at a few more than asked for before cutting
-    files.into_iter().take(n * 2).filter_map(|(ms, len, p)| claude_entry(&p, len, ms)).collect()
+    let limit = n.saturating_mul(2);
+    if let Some(want) = want {
+        // Different folders can encode to the same Claude project key.
+        files.into_iter().filter_map(|(ms, len, p)| claude_entry(&p, len, ms))
+            .filter(|entry| crate::norm(&entry.cwd) == want).take(limit).collect()
+    } else {
+        files.into_iter().take(limit).filter_map(|(ms, len, p)| claude_entry(&p, len, ms)).collect()
+    }
 }
 
-pub fn recent(n: usize) -> Result<(), String> {
-    let mut all = claude(n);
+pub fn recent(n: usize, cwd: Option<&str>) -> Result<(), String> {
+    let mut all = claude(n, cwd);
     // no Codex database is fine
-    if let Ok(threads) = crate::codex_threads(None) {
+    if let Ok(threads) = crate::codex_threads(cwd) {
         all.extend(threads.into_iter().take(n).map(|t| Entry {
             kind: "codex",
             id: t.id,

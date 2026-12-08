@@ -7,21 +7,27 @@
 //! `zjsb-helper size|highlight ...` tells the diff overlay how big the two versions of a file
 //! are and how to color them (see `highlight.rs`).
 //!
-//! `zjsb-helper recent <n>` prints the `n` newest Claude Code and Codex sessions of any
-//! directory (`{"kind","id","title","cwd","updated_ms"}`), newest first.
+//! `zjsb-helper recent <n> [cwd]` prints the `n` newest Claude Code and Codex sessions,
+//! optionally for one directory (`{"kind","id","title","cwd","updated_ms"}`).
 //!
-//! `zjsb-helper running <pid>...` prints `{"root","kind","id"}` for each Claude Code /
-//! Codex session running somewhere below the given (pane shell) processes.
+//! `rename` and `rename-encoded` persist native session names without starting a turn.
+//! `archive` archives Codex threads or hides Claude sessions from this helper’s lists.
+//!
+//! `running <pid>...` and `running-panes <json>` report sessions under the given
+//! pane roots, using native records, optional tracking hooks, and argv fallbacks.
 
+mod claude_view;
+mod git_actions;
+mod git_views;
 mod highlight;
 mod procs;
 mod recent;
 mod rename;
 mod tracking;
-mod claude_view;
 
 use std::collections::{BTreeSet, HashMap};
 use std::env;
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -73,6 +79,22 @@ fn first_line(s: &str) -> &str {
     s.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("")
 }
 
+/// Codex's native rename index is append-only: the last valid name wins.
+/// Some versions update SQLite's `title` while an older `name` remains populated.
+fn thread_names(home: &Path) -> HashMap<String, String> {
+    let mut names = HashMap::new();
+    let Ok(file) = std::fs::File::open(home.join("session_index.jsonl")) else { return names };
+    for line in BufReader::new(file).lines().map_while(Result::ok) {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+        if let (Some(id), Some(name)) = (value["id"].as_str(), value["thread_name"].as_str()) {
+            if !first_line(name).is_empty() {
+                names.insert(id.to_string(), name.to_string());
+            }
+        }
+    }
+    names
+}
+
 /// A Codex thread as `codex resume` would list it.
 pub struct Thread {
     pub id: String,
@@ -98,6 +120,7 @@ pub fn codex_threads(cwd: Option<&str>) -> Result<Vec<Thread>, String> {
         )
         .map_err(|e| e.to_string())?;
     let want = cwd.map(norm);
+    let names = thread_names(&home);
     let rows = stmt
         .query_map([], |r| {
             Ok((
@@ -117,7 +140,7 @@ pub fn codex_threads(cwd: Option<&str>) -> Result<Vec<Thread>, String> {
         if !INTERACTIVE_SOURCES.contains(&source.as_str()) || want.as_ref().is_some_and(|w| norm(&thread_cwd) != *w) {
             continue;
         }
-        let Some(title) = [&name, &title, &first_msg]
+        let Some(title) = [names.get(&id).map(String::as_str).unwrap_or(""), &name, &title, &first_msg]
             .into_iter()
             .map(|s| first_line(s))
             .find(|s| !s.is_empty())
@@ -140,8 +163,29 @@ pub fn home_dir() -> Option<PathBuf> {
     env::var_os("USERPROFILE").or_else(|| env::var_os("HOME")).map(PathBuf::from)
 }
 
+fn claude_home() -> Option<PathBuf> {
+    env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from)
+        .or_else(|| home_dir().map(|h| h.join(".claude")))
+}
+
+fn claude_projects() -> Option<PathBuf> {
+    Some(claude_home()?.join("projects"))
+}
+
 fn is_uuid(s: &str) -> bool {
-    s.len() == 36 && s.chars().filter(|&c| c == '-').count() == 4 && s.chars().all(|c| c == '-' || c.is_ascii_hexdigit())
+    s.len() == 36 && s.bytes().enumerate().all(|(i, c)| {
+        if matches!(i, 8 | 13 | 18 | 23) { c == b'-' } else { c.is_ascii_hexdigit() }
+    })
+}
+
+// The Herdr development helper originally took cwd before id. Zellij v0.7.2
+// passes the id first. Keep both wire formats (including remote Herdr callers).
+fn rename_args<'a>(first: &'a str, second: &'a str) -> Result<(&'a str, &'a str), String> {
+    match (is_uuid(first), is_uuid(second)) {
+        (true, false) => Ok((first, second)),
+        (false, true) => Ok((second, first)),
+        _ => Err("rename requires one session UUID and one working directory".into()),
+    }
 }
 
 /// The session id in a command line like `claude --resume <id>` / `codex resume <id>`.
@@ -166,8 +210,7 @@ fn session_from_cmdline(cmdline: &str) -> Option<(&'static str, String)> {
 
 /// Claude Code records each running process in `~/.claude/sessions/<pid>.json`.
 fn claude_session_of(pid: u32) -> Option<serde_json::Value> {
-    let dir = env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| home_dir().map(|h| h.join(".claude")))?;
-    let path = dir.join("sessions").join(format!("{pid}.json"));
+    let path = claude_home()?.join("sessions").join(format!("{pid}.json"));
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
     Some(json!({"kind":"claude", "id":v.get("sessionId")?.as_str()?,
         "cwd":v.get("cwd").and_then(serde_json::Value::as_str), "source":"native"}))
@@ -273,8 +316,11 @@ fn main() -> ExitCode {
         [cmd, action] if cmd == "tracking" => tracking::cli(action, None),
         [cmd, action, kind] if cmd == "tracking" => tracking::cli(action, Some(kind)),
         [cmd, cwd] if cmd == "codex" => codex(cwd),
-        [cmd, n] if cmd == "recent" => recent::recent(n.parse().unwrap_or(50)),
-        [cmd, kind, id, cwd, title, codex] if cmd == "rename" => rename::rename(kind, id, cwd, title, codex),
+        [cmd, n] if cmd == "recent" => recent::recent(n.parse().unwrap_or(50), None),
+        [cmd, n, cwd] if cmd == "recent" => recent::recent(n.parse().unwrap_or(50), Some(cwd)),
+        [cmd, kind, first, second, title, codex] if cmd == "rename" => {
+            rename_args(first, second).and_then(|(id, cwd)| rename::rename(kind, id, cwd, title, codex))
+        }
         [cmd, kind, id, cwd, title, codex] if cmd == "rename-encoded" => {
             rename::decode_title(title).and_then(|title| rename::rename(kind, id, cwd, &title, codex))
         }
@@ -292,7 +338,19 @@ fn main() -> ExitCode {
         [cmd, pids @ ..] if cmd == "running" => running(&pids.iter().filter_map(|p| p.parse().ok()).collect::<Vec<_>>(), &HashMap::new()),
         [cmd, cwd, old, new] if cmd == "size" => highlight::size(cwd, old, new),
         [cmd, cwd, path, old, new] if cmd == "highlight" => highlight::highlight(cwd, path, old, new),
-        _ => Err("usage: zjsb-helper tracking status | tracking <install|repair|uninstall> <codex|claude> | codex <cwd> | recent <n> | rename <kind> <id> <cwd> <title> <codex-executable> | running <pid>... | size <cwd> <old> <new> | highlight <cwd> <path> <old> <new>".into()),
+        [cmd, cwd, limit] if cmd == "git-log" => git_views::log(cwd, limit, "", "", None),
+        [cmd, cwd, limit, scope, search] if cmd == "git-log" => git_views::log(cwd, limit, scope, search, None),
+        [cmd, cwd, limit, scope, search, path] if cmd == "git-log" => git_views::log(cwd, limit, scope, search, Some(path)),
+        [cmd, cwd] if cmd == "git-branches" => git_views::branches(cwd),
+        [cmd, cwd, sha] if cmd == "git-commit" => git_views::commit(cwd, sha),
+        [cmd, cwd, sha] if cmd == "git-compare-local" => git_views::compare_local(cwd, sha),
+        [cmd, cwd] if cmd == "git-action-state" => git_actions::state(cwd),
+        [cmd, cwd, request] if cmd == "git-mutate" => git_actions::mutate(cwd, request),
+        [cmd, cwd, files] if cmd == "git-worktree-stats" => git_views::worktree_stats(cwd, files),
+        [cmd, cwd, path] if cmd == "git-diff" => git_views::diff(cwd, path, None, false),
+        [cmd, cwd, path, sha] if cmd == "git-diff" => git_views::diff(cwd, path, Some(sha), false),
+        [cmd, cwd, path, sha, mode] if cmd == "git-diff" && mode == "--local" => git_views::diff(cwd, path, Some(sha), true),
+        _ => Err("usage: zjsb-helper codex <cwd> | recent <n> [cwd] | rename <kind> <id> <cwd> <title> <codex-executable> | rename-encoded <kind> <id> <cwd> <hex-title> <codex-executable> | archive <kind> <id> <cwd> <codex-executable> | tracking status | tracking <install|repair|uninstall> <kind> | running <pid>... | running-panes <json> | size <cwd> <old> <new> | highlight <cwd> <path> <old> <new> | git-log <cwd> <limit> [scope query [path]] | git-branches <cwd> | git-commit <cwd> <sha> | git-compare-local <cwd> <sha> | git-action-state <cwd> | git-mutate <cwd> <json> | git-worktree-stats <cwd> <json> | git-diff <cwd> <path> [sha [--local]]".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -4,6 +4,8 @@
 
 A [zellij](https://zellij.dev) plugin for people who run Claude Code / Codex in many projects at once.
 
+Choose the [Zellij plugin](#zellij) or the [native Git + Sessions panel for Herdr App](#herdr-app). The two installers are independent.
+
 - **Vertical tab list** on the left, **grouped by working directory**. Click a group to fold/unfold it, click a tab to switch.
 - **Git + sessions panel** on the right (toggle with a click or a key):
   - top: directory, branch (ahead/behind), changed files with `+added -deleted`; `Enter` on a file opens its **side-by-side diff** in a floating overlay — syntax-highlighted, the whole file with the unchanged stretches folded (unfold 50 lines at a time or all of it), searchable, and selectable with the mouse (copied to the clipboard);
@@ -14,6 +16,7 @@ A [zellij](https://zellij.dev) plugin for people who run Claude Code / Codex in 
     - current shell idle → types `claude --resume <id>` / `codex resume <id>` there;
     - otherwise → opens a new tab in the same directory.
 - **Git Log window** (`log ▸` on the branch line, `l` in the panel, or `Alt+Shift+g` from the shell): the commit graph of all branches with hash, refs, subject, author and date (connector rows keep each lane's line continuous); the selected commit's changed files and full message beside it; `Enter` on a file shows the commit's diff. The **search box** (`/`) takes fields — `branch:master & author:frank & file:Foo.java & msg:'text'` — or plain text, which searches the commit messages. `Enter` (or `m`, or right-click where the terminal passes it on) on a commit opens IDEA's actions — copy hash, checkout revision, new branch/tag, cherry-pick, revert, reset (soft/mixed/hard/keep), undo commit, edit message, interactive rebase from here, push up to here — or a file (`m`) for show diff, compare with local, history, get from revision. Everything that changes your files, history or the remote (stash, pull, push, merge, rebase, cherry-pick, revert, reset, undo, delete…) asks first; when a git command fails (a rejected push, an unreachable remote…) its full message is shown until you dismiss it.
+- **Zellij 0.46+:** a yellow `!` marks tabs that need your attention. Folded groups also show it for hidden tabs.
 - Works on **Linux, macOS and Windows** (zellij ≥ 0.45).
 
 <!-- screenshot -->
@@ -33,7 +36,9 @@ The diff overlay (syntax highlighting; the unchanged stretches are folded, `[↓
 
 ## Install
 
-You need [zellij](https://zellij.dev/documentation/installation) 0.45.x and `git`.
+### Zellij
+
+You need [zellij](https://zellij.dev/documentation/installation) 0.45 or later and `git`. The `!` badge uses Zellij's attention tracking and tab markers, both enabled by default in 0.46.
 
 **Linux / macOS**
 
@@ -71,11 +76,11 @@ default_layout "sidebar"
 
 **First start:** the sidebar asks zellij for permissions. Click the sidebar and press `y`. (After updating from 0.1.x it asks once more, for the clipboard permission used by "copy hash".) (A brand-new zellij also shows its own first-run wizard; press `Esc`.)
 
-### Example config
+#### Example config
 
 [`examples/config.kdl`](examples/config.kdl) has everything below in one file (default layout, the panel key `Alt+d`, a floating-shell key `Alt+j`). It only adds to zellij's defaults, so you can use it as your whole `config.kdl` or merge it into yours.
 
-### Optional: a key for the panel
+#### Optional: a key for the panel
 
 Click `≡ git · sessions` at the bottom of the left sidebar, or bind a key (the installer prints this line with your real path) inside `keybinds { shared_except "locked" { … } }`:
 
@@ -90,7 +95,27 @@ bind "Alt k" { MessagePlugin "file:~/.config/zellij/plugins/zj-sidebar.wasm" { n
 
 On macOS, `Alt` needs "Option as Alt/Meta" in your terminal (kitty: `macos_option_as_alt yes`, iTerm2: Profiles → Keys → Left Option = Esc+, Terminal.app: Use Option as Meta key, Alacritty: `option_as_alt = "Both"`).
 
-## Using it
+### Herdr App
+
+Install [Herdr App](https://herdr.dev/download/) and leave it running. Have `herdr-app`, Git and Node.js 18+ on `PATH`.
+
+**macOS / Linux** (requires `curl` and `unzip`)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/sunwu51/zj-sidebar/main/herdr/install-release.mjs | node --input-type=module
+```
+
+**Windows x64 (native PowerShell)** (uses Windows `curl.exe` and `tar.exe`)
+
+```powershell
+irm https://raw.githubusercontent.com/sunwu51/zj-sidebar/main/herdr/install-release.mjs | node --input-type=module
+```
+
+The command downloads and verifies `zjsb-herdr-mod.zip` from [GitHub Releases](https://github.com/sunwu51/zj-sidebar/releases). Once installed, click **Git + Sessions** beside **Files** and **Changes**.
+
+The ZIP includes the matching native helpers; no Rust or Zellij is needed. The root-level `install.sh` and `install.ps1` are for **Zellij**, not Herdr. The Windows command does not cover Herdr's WSL mode. Older releases without the ZIP are Zellij-only. See the [Herdr guide](herdr/README.md) for manual ZIP and source installs.
+
+## Using it (Zellij)
 
 ### Optional agent session-directory tracking
 
@@ -207,7 +232,7 @@ rustc --test --edition 2024 src/gitlog.rs -o /tmp/gl && /tmp/gl                 
 cargo test --release --target "$(rustc -vV | sed -n 's/^host: //p')"      # all plugin unit tests on the host
 ```
 
-Releases: push a tag `vX.Y.Z`; the workflow builds the wasm plugin and the helper for Windows x64, Linux x64/arm64 (musl, static) and macOS x64/arm64, and publishes them with `SHA256SUMS`.
+Releases: push a tag `vX.Y.Z`. The workflow publishes `zj-sidebar.wasm` for Zellij and `zjsb-herdr-mod.zip` for Herdr App. The ZIP bundles the same helpers built for Windows x64, Linux x64/arm64 (musl, static) and macOS x64/arm64. Standalone helper assets remain available for the Zellij installers; `SHA256SUMS` covers both plugins and the standalone helpers.
 
 ## License
 

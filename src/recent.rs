@@ -154,7 +154,7 @@ impl RecentWin {
             .unwrap_or_else(|| if env.get("OS").is_some_and(|os| os == "Windows_NT") { "pwsh".into() } else { "sh".into() });
         let (path, args) = ui::shell_command(&shell, &cmd);
         let cwd = PathBuf::from(&e.cwd).is_dir().then(|| PathBuf::from(&e.cwd));
-        let (tab, _) = open_command_pane_in_new_tab(CommandToRun { path: path.into(), args, cwd }, BTreeMap::new());
+        let (tab, _) = open_command_pane_in_new_tab(CommandToRun { path: path.into(), args, cwd, ..Default::default() }, BTreeMap::new());
         match tab {
             Some(_) => {
                 self.opened = true;

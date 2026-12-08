@@ -313,8 +313,10 @@ pub struct ChangedFile {
     pub path: String,
     /// the source path of a rename/copy
     pub old: Option<String>,
-    /// (added, deleted); None for binary files
+    /// (added, deleted); None for binary files or a raw record without numstat.
     pub stats: Option<(u64, u64)>,
+    /// Git reported "-\t-" rather than numeric counts.
+    pub binary: bool,
 }
 
 /// Parse `git diff --raw --numstat -z` (raw entries first, then numstat entries).
@@ -333,9 +335,9 @@ pub fn parse_changes(out: &str) -> Vec<ChangedFile> {
             let first = it.next().unwrap_or("").to_string();
             if code == "R" || code == "C" {
                 let new = it.next().unwrap_or("").to_string();
-                files.push(ChangedFile { code, path: new, old: Some(first), stats: None });
+                files.push(ChangedFile { code, path: new, old: Some(first), ..Default::default() });
             } else {
-                files.push(ChangedFile { code, path: first, old: None, stats: None });
+                files.push(ChangedFile { code, path: first, ..Default::default() });
             }
             continue;
         }
@@ -352,8 +354,9 @@ pub fn parse_changes(out: &str) -> Vec<ChangedFile> {
             (Ok(a), Ok(d)) => Some((a, d)),
             _ => None,
         };
-        if let Some(file) = files.iter_mut().find(|f| f.path == path && f.stats.is_none()) {
+        if let Some(file) = files.iter_mut().find(|f| f.path == path && f.stats.is_none() && !f.binary) {
             file.stats = stats;
+            file.binary = a == "-" && d == "-";
         }
     }
     files
@@ -621,6 +624,15 @@ mod tests {
         assert_eq!(v[0].stats, Some((3, 1)));
         assert_eq!((v[1].code.as_str(), v[1].old.as_deref(), v[1].stats), ("R", Some("old.rs"), Some((5, 2))));
         assert_eq!(v[2].stats, None);
+        assert!(v[2].binary);
+    }
+
+    #[test]
+    fn raw_only_change_is_not_binary() {
+        let files = parse_changes(":100644 100644 aaa 000 M\0migration.sql\0");
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].stats, None);
+        assert!(!files[0].binary);
     }
 
     #[test]

@@ -15,7 +15,8 @@ trap cleanup EXIT
 
 export HOME="$T/home"
 unset CODEX_HOME USERPROFILE
-mkdir -p "$HOME/.codex" "$HOME/.claude/sessions" "$T/bin" "$T/proj/Alpha" "$T/proj/alpha-other"
+export CLAUDE_CONFIG_DIR="$T/custom-claude"
+mkdir -p "$HOME/.codex" "$CLAUDE_CONFIG_DIR/sessions" "$T/bin" "$T/proj/Alpha" "$T/proj/alpha-other"
 
 # ---- codex: thread list -------------------------------------------------------------
 python3 - "$HOME/.codex/state_5.sqlite" "$T/proj/Alpha" "$T/proj/alpha-other" <<'PY'
@@ -31,6 +32,7 @@ c.executemany("INSERT INTO threads VALUES (?,?,?,?,?,?,?,?,?)", [
     ("4" * 8 + "-4444-4444-4444-" + "4" * 12, cwd, "exec", "Non-interactive", "t", "m", 500, 500000, 0),
     ("5" * 8 + "-5555-5555-5555-" + "5" * 12, other, "cli", "Other directory", "t", "m", 600, 600000, 0),
     ("6" * 8 + "-6666-6666-6666-" + "6" * 12, cwd + "/", "cli", "Trailing slash", "t", "m", 300, 300000, 0),
+    ("00000000-0000-0000-0000-000000000000", cwd, "cli", "", "", "", 700, 700000, 0),
 ])
 c.commit()
 PY
@@ -45,6 +47,35 @@ assert got == want, f"codex threads:\n  got  {got}\n  want {want}"
 PY
 echo "ok  codex thread list"
 
+# Use two Claude directories (one with a normalized key collision) and a newer
+# Codex thread in another directory. Scope must be applied before the limit.
+python3 - "$CLAUDE_CONFIG_DIR/projects" "$T/proj/Alpha" "$T/proj/alpha-other" <<'PY'
+import json, pathlib, re, sys
+projects, cwd, other = sys.argv[1:]
+for directory, timestamp, title, digit in (
+    (cwd, "2026-01-01T01:00:00Z", "Claude for Alpha", "7"),
+    (other, "2026-01-01T03:00:00Z", "Claude for other project", "8"),
+    (other.replace("alpha-other", "alpha_other"), "2026-01-01T04:00:00Z", "Similar project key", "9"),
+):
+    folder = pathlib.Path(projects, re.sub(r"[^a-zA-Z0-9]", "-", directory))
+    folder.mkdir(parents=True, exist_ok=True)
+    record = {"type": "user", "cwd": directory, "timestamp": timestamp, "message": {"content": title}}
+    (folder / f"{digit * 8}-{digit * 4}-{digit * 4}-{digit * 4}-{digit * 12}.jsonl").write_text(
+        json.dumps(record, separators=(",", ":")) + "\n"
+    )
+PY
+out=$("$HELPER" recent 2 "$T/proj/Alpha/")
+collision=$("$HELPER" recent 1 "$T/proj/alpha-other")
+python3 - "$out" "$collision" <<'PY'
+import json, sys
+scoped = [json.loads(line) for line in sys.argv[1].splitlines()]
+assert [(r["kind"], r["title"]) for r in scoped] == [
+    ("claude", "Claude for Alpha"), ("codex", "Trailing slash")
+], scoped
+assert json.loads(sys.argv[2])["title"] == "Claude for other project"
+PY
+echo "ok  session history filtered before limit"
+
 # ---- running sessions ------------------------------------------------------------------
 # a fake agent shows up as a process named like the agent, with the agent's arguments
 cat > "$T/bin/codex" <<'EOF'
@@ -52,8 +83,8 @@ cat > "$T/bin/codex" <<'EOF'
 import time
 time.sleep(120)
 EOF
-cp "$T/bin/codex" "$T/bin/claude"
-chmod +x "$T/bin/codex" "$T/bin/claude"
+cp "$T/bin/codex" "$T/bin/interpreter-child"
+chmod +x "$T/bin/codex" "$T/bin/interpreter-child"
 
 A=aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
 B=bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb
@@ -62,8 +93,8 @@ C=cccccccc-cccc-cccc-cccc-cccccccccccc
 # pane 1: a shell running `codex resume <A>`
 bash -c "'$T/bin/codex' resume $A & wait" &
 SH1=$!
-# pane 2: a shell running plain `claude`, known only through ~/.claude/sessions/<pid>.json
-bash -c "'$T/bin/claude' & echo \$! > '$T/claude.pid'; wait" &
+# pane 2: an interpreter process with no agent keyword; only the native PID record identifies it.
+bash -c "'$T/bin/interpreter-child' & echo \$! > '$T/claude.pid'; wait" &
 SH2=$!
 # pane 3: the pane's own process is the agent
 "$T/bin/codex" resume $C &
@@ -71,16 +102,29 @@ SH3=$!
 sleep 1.5
 
 CPID=$(cat "$T/claude.pid")
-echo "{\"pid\":$CPID,\"sessionId\":\"$B\"}" > "$HOME/.claude/sessions/$CPID.json"
+python3 - "$CLAUDE_CONFIG_DIR/sessions/$CPID.json" "$B" "$T/proj/Alpha" <<'PY'
+import json, pathlib, sys
+pathlib.Path(sys.argv[1]).write_text(json.dumps({"sessionId": sys.argv[2], "cwd": sys.argv[3]}))
+PY
 
 out=$("$HELPER" running "$SH1" "$SH2" "$SH3" 999999)
-python3 - "$out" "$SH1" "$SH2" "$SH3" "$A" "$B" "$C" <<'PY'
+panes="[{\"root\":$SH1,\"title\":\"\"},{\"root\":$SH2,\"title\":\"\"},{\"root\":$SH3,\"title\":\"\"}]"
+rich=$("$HELPER" running-panes "$panes")
+python3 - "$out" "$SH1" "$SH2" "$SH3" "$A" "$B" "$C" "$rich" "$CPID" "$T/proj/Alpha" <<'PY'
 import json, sys
-rows = {(r["root"], r["kind"], r["id"]) for r in map(json.loads, sys.argv[1].splitlines())}
 sh1, sh2, sh3 = map(int, sys.argv[2:5])
 a, b, c = sys.argv[5:8]
 want = {(sh1, "codex", a), (sh2, "claude", b), (sh3, "codex", c)}
-assert rows == want, f"running sessions:\n  got  {sorted(rows)}\n  want {sorted(want)}"
+for out in [sys.argv[1], sys.argv[8]]:
+    records = [json.loads(line) for line in out.splitlines()]
+    rows = {(r["root"], r["kind"], r["id"]) for r in records}
+    assert rows == want, (rows, want)
+    native = next(r for r in records if r["root"] == sh2)
+    assert (native["pid"], native["depth"], native["source"], native["cwd"]) == (
+        int(sys.argv[9]), 1, "native", sys.argv[10]
+    ), native
+    direct = next(r for r in records if r["root"] == sh3)
+    assert (direct["pid"], direct["depth"], direct["source"]) == (sh3, 0, "argv"), direct
 PY
-echo "ok  running sessions"
+echo "ok  running and running-panes use native Claude PID records on Unix and argv fallbacks"
 echo "all good"

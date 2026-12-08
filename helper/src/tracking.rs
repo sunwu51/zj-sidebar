@@ -27,14 +27,12 @@ fn root() -> Result<PathBuf, String> {
 }
 
 fn config_path(kind: &str) -> Result<PathBuf, String> {
-    let home = crate::home_dir().ok_or("cannot find home directory")?;
     match kind {
         "codex" => Ok(crate::codex_home()
             .ok_or("cannot find CODEX_HOME")?
             .join("hooks.json")),
-        "claude" => Ok(std::env::var_os("CLAUDE_CONFIG_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(".claude"))
+        "claude" => Ok(crate::claude_home()
+            .ok_or("cannot find Claude config directory")?
             .join("settings.json")),
         _ => Err("agent must be codex or claude".into()),
     }

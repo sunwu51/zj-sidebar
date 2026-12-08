@@ -147,7 +147,34 @@ struct TabRow {
     id: usize,
     label: String,
     active: bool,
-    bell: bool,
+    badge: TabBadge,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum TabBadge {
+    None,
+    Bell,
+    NeedsYou,
+}
+
+impl TabBadge {
+    fn for_tab(tab: &TabInfo) -> Self {
+        if tab.attention.counts.needs_you > 0 {
+            Self::NeedsYou
+        } else if tab.has_bell_notification {
+            Self::Bell
+        } else {
+            Self::None
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Bell => " ●",
+            Self::NeedsYou => " !",
+        }
+    }
 }
 
 struct Group {
@@ -668,6 +695,7 @@ impl TabsView {
                 near_current_pane: false,
                 no_focus: false,
                 borderless: None,
+                border_style: None,
                 tab_id: None,
             },
             BTreeMap::new(),
@@ -781,7 +809,7 @@ impl TabsView {
                     shared.panes.panes.get(&tab.position).map(Vec::as_slice).unwrap_or(&[]),
                 ),
                 active: tab.active,
-                bell: tab.has_bell_notification,
+                badge: TabBadge::for_tab(tab),
             };
             match groups.iter_mut().find(|g| g.key == key) {
                 Some(g) => g.tabs.push(row),
@@ -825,19 +853,23 @@ impl TabsView {
             let mut l = Line::new();
             l.push(DIM, if collapsed { " ▸ " } else { " ▾ " });
             let count = format!(" {}", g.tabs.len());
+            // The active tab is still shown below a collapsed group.
+            let badge = if collapsed {
+                g.tabs.iter().filter(|t| !t.active).map(|t| t.badge).max().unwrap_or(TabBadge::None)
+            } else {
+                TabBadge::None
+            }.label();
             let style = if has_active { format!("{BOLD}{MAGENTA}") } else { BOLD.to_string() };
-            l.push(&style, &ui::truncate(&g.label, cols.saturating_sub(3 + count.len())));
+            l.push(&style, &ui::truncate(&g.label, cols.saturating_sub(3 + count.len() + ui::width(badge))));
             l.push(DIM, &count);
-            if collapsed && g.tabs.iter().any(|t| t.bell) {
-                l.push(YELLOW, " ●");
-            }
+            l.push(YELLOW, badge);
             lines.push((l, Some(Click::Group(g.key.clone()))));
             // a folded group still shows the tab you're in
             for t in g.tabs.into_iter().filter(|t| !collapsed || t.active) {
                 let mut l = Line::new();
                 let num = format!("{} ", t.position + 1);
-                let bell = if t.bell { " ●" } else { "" };
-                let room = cols.saturating_sub(3 + num.len() + bell.len());
+                let badge = t.badge.label();
+                let room = cols.saturating_sub(3 + num.len() + ui::width(badge));
                 if t.active {
                     l.push(MAGENTA, " ▌ ");
                     l.push(&format!("{BOLD}{MAGENTA}"), &num);
@@ -847,7 +879,7 @@ impl TabsView {
                     l.push(DIM, &num);
                     l.push("", &ui::truncate(&t.label, room));
                 }
-                l.push(YELLOW, bell);
+                l.push(YELLOW, badge);
                 lines.push((l, Some(Click::Tab(t.id))));
             }
         }
