@@ -31,8 +31,9 @@ export async function toggleFloatingShell(current) {
     const { address } = JSON.parse(await core(args));
     if (!address) throw new Error("Herdr did not return a terminal address.");
     try {
+      // Herdr gives terminal dialogs keyboard focus on open.
       openOverlay({
-        kind: "window", key: SHELL_MOD, width: 0.7, height: 0.66,
+        kind: "dialog", modal: true, width: 0.7, height: 0.66,
         layout: { type: "column", children: [
           { type: "block", size: { px: 34 }, content: {
             mod: "zjsb-project-panel", props: { view: "floating-shell-title", address, cwd },
